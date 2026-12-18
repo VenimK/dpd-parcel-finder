@@ -124,6 +124,8 @@
       </div>
       <p class="hint">Tip: typing just the last 4 digits of a tracking number is enough.</p>
     </div>
+    <button class="btn btn-primary" id="scanFindBtn">📷 Scan QR van klant</button>
+    <div id="foundCard" class="card hidden"></div>
     <div id="results"></div>
   </section>
 
@@ -152,6 +154,12 @@
 
 <div class="toast" id="toast"></div>
 
+<div id="findModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:200;display:flex;flex-direction:column;padding:12px">
+  <p style="color:#fff;font-size:14px;margin-bottom:8px">Scan de QR-code van de klant (uit DPD-app of mail). Ik zoek het pakket direct voor je.</p>
+  <div id="findReader" style="width:100%;border-radius:12px;overflow:hidden"></div>
+  <button class="btn btn-ghost" id="findCloseBtn" style="margin-top:10px">Sluiten</button>
+</div>
+
 <script>
 const store = {
   get packages() { return JSON.parse(localStorage.getItem('pkgs') || '[]'); },
@@ -171,6 +179,7 @@ document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
   b.classList.add('active');
   ['scan','find','settings'].forEach(t => document.getElementById('tab-'+t).classList.toggle('hidden', t !== b.dataset.tab));
   if (b.dataset.tab !== 'scan') stopScanner();
+  if (b.dataset.tab !== 'find') stopFindScanner();
   if (b.dataset.tab === 'find') renderResults();
   if (b.dataset.tab === 'settings') renderLocations();
   updateBadge();
@@ -682,6 +691,90 @@ document.getElementById('manualBtn').onclick = () => {
   document.getElementById('manualCode').value = '';
   showAssign(code);
 };
+
+// ---------- QR van klant scannen (pickup) ----------
+let findScanner = null;
+
+document.getElementById('scanFindBtn').onclick = async () => {
+  document.getElementById('findModal').classList.remove('hidden');
+  try {
+    findScanner = new Html5Qrcode('findReader');
+    await findScanner.start(
+      { facingMode: 'environment' },
+      { fps: 10, qrbox: { width: 260, height: 260 }, formatsToSupport: [
+        Html5QrcodeSupportedFormats.QR_CODE,
+        Html5QrcodeSupportedFormats.CODE_128,
+        Html5QrcodeSupportedFormats.DATA_MATRIX
+      ]},
+      onFindScan
+    );
+  } catch (e) {
+    toast('Camera fout: ' + ((e && e.name) || e));
+  }
+};
+
+document.getElementById('findCloseBtn').onclick = stopFindScanner;
+
+function stopFindScanner() {
+  if (findScanner) {
+    findScanner.stop().then(() => findScanner.clear()).catch(() => {});
+    findScanner = null;
+  }
+  document.getElementById('findModal').classList.add('hidden');
+}
+
+let lastFind = '', lastFindTime = 0;
+function onFindScan(raw) {
+  const now = Date.now();
+  if (raw === lastFind && now - lastFindTime < 3000) return;
+  lastFind = raw; lastFindTime = now;
+  const code = cleanCode(raw);
+  // DPD QR codes zijn vaak URLs met het trackingnummer erin — pak de cijfers
+  const digits = code.replace(/\D/g, '');
+  // zoek op volledige code, of op de laatste 14 cijfers ( DPD parcel number)
+  let match = store.packages.find(p => !p.done && p.code === code);
+  if (!match && digits.length >= 14) {
+    const tail = digits.slice(-14);
+    match = store.packages.find(p => !p.done && p.code.replace(/\D/g, '').endsWith(tail));
+  }
+  if (!match && digits.length >= 4) {
+    const tail4 = digits.slice(-4);
+    match = store.packages.find(p => !p.done && p.code.endsWith(tail4));
+  }
+  if (navigator.vibrate) navigator.vibrate(80);
+  beep();
+  stopFindScanner();
+  showFound(match, code);
+}
+
+function showFound(p, rawCode) {
+  const card = document.getElementById('foundCard');
+  card.classList.remove('hidden');
+  if (!p) {
+    card.innerHTML = `<h2>❌ Niet gevonden</h2>
+      <p class="hint">Geen pakket in huis voor: ${esc(rawCode)}</p>
+      <button class="btn btn-ghost" onclick="document.getElementById('foundCard').classList.add('hidden')">Sluiten</button>`;
+    return;
+  }
+  card.innerHTML = `<h2>✅ Gefound: ${esc(p.code)}</h2>
+    <div class="pkg" style="margin-top:8px">
+      <div>
+        <div class="loc" style="font-size:20px">📍 ${esc(p.loc)}</div>
+        <div class="meta">${p.name ? esc(p.name) + ' · ' : ''}${p.addr ? esc(p.addr) + ' · ' : ''}binnen ${new Date(p.ts).toLocaleDateString()}</div>
+      </div>
+    </div>
+    <button class="btn btn-yellow" id="handOverBtn">✓ Overhandigd — uit huis</button>
+    <button class="btn btn-ghost" onclick="document.getElementById('foundCard').classList.add('hidden')">Sluiten</button>`;
+  document.getElementById('handOverBtn').onclick = () => {
+    const pkgs = store.packages;
+    const x = pkgs.find(q => String(q.ts) === String(p.ts));
+    if (x) { x.done = true; store.packages = pkgs; }
+    toast('Pakket gemarkeerd als afgeleverd ✓');
+    card.classList.add('hidden');
+    renderResults();
+    updateBadge();
+  };
+}
 
 // ---------- find ----------
 document.getElementById('searchInput').addEventListener('input', renderResults);
