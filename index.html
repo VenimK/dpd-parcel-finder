@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#003399">
+<title>Parcel Finder</title>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<style>
+  :root { --blue:#003399; --yellow:#FFD400; --bg:#f4f6fa; --card:#fff; --text:#1a1a2e; --muted:#7a7f8e; --green:#1a9e46; --red:#d33; }
+  * { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
+  body { font-family:system-ui,-apple-system,Roboto,sans-serif; background:var(--bg); color:var(--text); padding-bottom:70px; }
+  header { background:var(--blue); color:#fff; padding:14px 16px; display:flex; align-items:center; gap:10px; position:sticky; top:0; z-index:10; }
+  header h1 { font-size:18px; font-weight:600; }
+  .badge { background:var(--yellow); color:#000; border-radius:12px; padding:2px 10px; font-size:13px; font-weight:700; }
+  main { padding:12px; }
+  .tabs { position:fixed; bottom:0; left:0; right:0; background:#fff; display:flex; border-top:1px solid #ddd; z-index:10; }
+  .tabs button { flex:1; border:none; background:none; padding:10px 4px 12px; font-size:12px; color:var(--muted); display:flex; flex-direction:column; align-items:center; gap:3px; }
+  .tabs button .ico { font-size:22px; }
+  .tabs button.active { color:var(--blue); font-weight:700; }
+  .card { background:var(--card); border-radius:12px; padding:14px; margin-bottom:10px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  .hidden { display:none !important; }
+  #reader { width:100%; border-radius:12px; overflow:hidden; }
+  .btn { display:block; width:100%; border:none; border-radius:10px; padding:14px; font-size:16px; font-weight:600; cursor:pointer; margin-top:8px; }
+  .btn-primary { background:var(--blue); color:#fff; }
+  .btn-yellow { background:var(--yellow); color:#000; }
+  .btn-ghost { background:#eef1f6; color:var(--text); }
+  .btn-danger { background:#fdecea; color:var(--red); }
+  input, select { width:100%; padding:12px; border:1px solid #ccd; border-radius:10px; font-size:16px; margin-top:8px; background:#fff; }
+  label { font-size:13px; color:var(--muted); margin-top:10px; display:block; }
+  .pkg { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+  .pkg .loc { background:var(--yellow); border-radius:8px; padding:4px 10px; font-weight:700; font-size:15px; white-space:nowrap; }
+  .pkg .track { font-family:monospace; font-size:14px; word-break:break-all; }
+  .pkg .meta { font-size:12px; color:var(--muted); margin-top:3px; }
+  .pkg.done { opacity:.55; }
+  .pkg.done .loc { background:#cfd4dd; }
+  .pkg-actions { display:flex; gap:6px; }
+  .icon-btn { border:none; background:#eef1f6; border-radius:8px; padding:8px 10px; font-size:16px; cursor:pointer; }
+  .icon-btn.green { background:#e3f6e9; color:var(--green); }
+  .empty { text-align:center; color:var(--muted); padding:30px 10px; font-size:15px; }
+  .toast { position:fixed; bottom:80px; left:50%; transform:translateX(-50%); background:#222; color:#fff; padding:10px 18px; border-radius:20px; font-size:14px; opacity:0; transition:opacity .3s; z-index:100; pointer-events:none; white-space:nowrap; }
+  .toast.show { opacity:1; }
+  .dup-warn { background:#fff3cd; border:1px solid #ffe08a; border-radius:10px; padding:10px; margin-top:10px; font-size:14px; }
+  .ocr-chip { display:block; width:100%; text-align:left; border:1px solid #ccd; background:#fff; border-radius:8px; padding:8px 10px; margin-top:6px; font-size:14px; cursor:pointer; }
+  .ocr-chip.suggested { border-color:var(--green); background:#e3f6e9; font-weight:600; }
+  .search-row { display:flex; gap:8px; }
+  .search-row input { margin-top:0; }
+  .search-row .btn { width:auto; margin-top:0; padding:12px 18px; }
+  h2 { font-size:16px; margin-bottom:8px; }
+  .hint { font-size:13px; color:var(--muted); margin-top:6px; line-height:1.4; }
+  .stat-row { display:flex; gap:10px; margin-bottom:10px; }
+  .stat { flex:1; background:var(--card); border-radius:12px; padding:12px; text-align:center; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  .stat .num { font-size:22px; font-weight:700; color:var(--blue); }
+  .stat .lbl { font-size:11px; color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <span style="font-size:22px">📦</span>
+  <h1>Parcel Finder</h1>
+  <span class="badge" id="countBadge">0</span>
+</header>
+
+<main>
+  <!-- ============ SCAN TAB ============ -->
+  <section id="tab-scan">
+    <div class="card">
+      <div id="reader"></div>
+      <button class="btn btn-primary" id="scanBtn">▶ Start Camera Scanner</button>
+      <p class="hint">Point the camera at the barcode on the DPD label. Make sure the whole barcode is visible.</p>
+    </div>
+    <div class="card hidden" id="assignCard">
+      <h2>✅ Scanned</h2>
+      <label>Tracking number (edit if the scan looks wrong)</label>
+      <input id="codeInput" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" style="font-family:monospace">
+      <p class="hint" id="scanHint"></p>
+      <div class="dup-warn hidden" id="dupWarn"></div>
+      <label>Recipient name (optional)</label>
+      <input id="nameInput" type="text" placeholder="e.g. Müller" autocomplete="off">
+      <label>Address (optional)</label>
+      <input id="addrInput" type="text" placeholder="e.g. Hoofdstraat 12, 1234 AB Dorp" autocomplete="off">
+      <button class="btn btn-ghost" id="ocrBtn">📷 Foto van label → herken naam & adres</button>
+      <input type="file" id="ocrInput" accept="image/*" capture="environment" class="hidden">
+      <div id="ocrBox"></div>
+      <label>Shelf / location</label>
+      <select id="locSelect"></select>
+      <input id="newLocInput" type="text" class="hidden" placeholder="e.g. C2" autocomplete="off">
+      <button class="btn btn-yellow" id="saveBtn">💾 Save to storage</button>
+      <button class="btn btn-ghost" id="cancelBtn">Cancel</button>
+    </div>
+    <div class="card">
+      <h2>⌨ Manual entry</h2>
+      <input id="manualCode" type="text" inputmode="numeric" placeholder="Tracking number (last digits ok)" autocomplete="off">
+      <button class="btn btn-ghost" id="manualBtn">Add manually</button>
+    </div>
+  </section>
+
+  <!-- ============ FIND TAB ============ -->
+  <section id="tab-find" class="hidden">
+    <div class="stat-row">
+      <div class="stat"><div class="num" id="statIn">0</div><div class="lbl">IN STORAGE</div></div>
+      <div class="stat"><div class="num" id="statOut">0</div><div class="lbl">PICKED UP</div></div>
+    </div>
+    <div class="card">
+      <div class="search-row">
+        <input id="searchInput" type="text" placeholder="Tracking number, name or shelf…" autocomplete="off">
+        <button class="btn btn-primary" id="searchBtn">🔍</button>
+      </div>
+      <p class="hint">Tip: typing just the last 4 digits of a tracking number is enough.</p>
+    </div>
+    <div id="results"></div>
+  </section>
+
+  <!-- ============ SETTINGS TAB ============ -->
+  <section id="tab-settings" class="hidden">
+    <div class="card">
+      <h2>🗄 Shelves / locations</h2>
+      <div id="locList"></div>
+      <input id="newLocName" type="text" placeholder="Add location, e.g. Shelf A" autocomplete="off">
+      <button class="btn btn-ghost" id="addLocBtn">＋ Add location</button>
+    </div>
+    <div class="card">
+      <h2>💾 Backup</h2>
+      <button class="btn btn-ghost" id="exportBtn">⬇ Export data (JSON)</button>
+      <button class="btn btn-danger" id="clearDoneBtn">🧹 Remove picked-up parcels</button>
+      <p class="hint">Data is stored only on this phone. Export regularly as backup.</p>
+    </div>
+  </section>
+</main>
+
+<nav class="tabs">
+  <button data-tab="scan" class="active"><span class="ico">📷</span>Scan</button>
+  <button data-tab="find"><span class="ico">🔍</span>Find</button>
+  <button data-tab="settings"><span class="ico">⚙️</span>Settings</button>
+</nav>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const store = {
+  get packages() { return JSON.parse(localStorage.getItem('pkgs') || '[]'); },
+  set packages(v) { localStorage.setItem('pkgs', JSON.stringify(v)); },
+  get locations() {
+    const l = JSON.parse(localStorage.getItem('locs') || 'null');
+    return l || ['Shelf A','Shelf B','Shelf C','Shelf D','Floor 1','Floor 2'];
+  },
+  set locations(v) { localStorage.setItem('locs', JSON.stringify(v)); }
+};
+
+let scanner = null, scanning = false, pendingCode = null;
+
+// ---------- tabs ----------
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.remove('active'));
+  b.classList.add('active');
+  ['scan','find','settings'].forEach(t => document.getElementById('tab-'+t).classList.toggle('hidden', t !== b.dataset.tab));
+  if (b.dataset.tab !== 'scan') stopScanner();
+  if (b.dataset.tab === 'find') renderResults();
+  if (b.dataset.tab === 'settings') renderLocations();
+  updateBadge();
+});
+
+// ---------- toast ----------
+let toastTimer;
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 2500);
+}
+
+// ---------- scanner ----------
+const scanBtn = document.getElementById('scanBtn');
+scanBtn.onclick = () => scanning ? stopScanner() : startScanner();
+
+async function startScanner() {
+  if (!window.isSecureContext) {
+    toast('⚠ Camera needs HTTPS or a local file. Open the hosted version.');
+    return;
+  }
+  try {
+    scanner = new Html5Qrcode('reader');
+    await scanner.start(
+      { facingMode: 'environment' },
+      { fps: 10, qrbox: { width: 260, height: 140 }, formatsToSupport: [
+        Html5QrcodeSupportedFormats.CODE_128,
+        Html5QrcodeSupportedFormats.CODE_39,
+        Html5QrcodeSupportedFormats.EAN_13,
+        Html5QrcodeSupportedFormats.EAN_8,
+        Html5QrcodeSupportedFormats.ITF,
+        Html5QrcodeSupportedFormats.CODABAR,
+        Html5QrcodeSupportedFormats.QR_CODE,
+        Html5QrcodeSupportedFormats.DATA_MATRIX,
+        Html5QrcodeSupportedFormats.PDF_417
+      ]},
+      onScan
+    );
+    scanning = true;
+    scanBtn.textContent = '⏹ Stop Scanner';
+  } catch (e) {
+    const s = String((e && e.name) || e);
+    let msg = 'Camera error: ' + s;
+    if (/NotAllowed|Permission|Referrer/i.test(s)) msg = '🔒 Camera blocked — allow camera permission for this site (tap the lock/info icon in the address bar → Permissions → Camera → Allow)';
+    else if (/NotFound|Devices/i.test(s)) msg = '📷 No camera found on this device';
+    else if (/NotReadable|TrackStart|busy/i.test(s)) msg = '📷 Camera is busy — close other apps using the camera (e.g. flashlight, another camera app)';
+    else if (/Secure/i.test(s)) msg = '⚠ Page is not secure (http) — camera only works on https';
+    toast(msg);
+    console.error(e);
+  }
+}
+
+function stopScanner() {
+  if (scanner && scanning) {
+    scanner.stop().then(() => scanner.clear()).catch(()=>{});
+  }
+  scanning = false;
+  scanBtn.textContent = '▶ Start Camera Scanner';
+}
+
+let lastCode = '', lastTime = 0;
+function cleanCode(raw) {
+  let s = String(raw).trim();
+  // strip GS1/FNC1 markers (% or GS char) and symbology prefixes ]C1, [)> — never eat real digits
+  s = s.replace(/^[\u001d%]+/, '');
+  s = s.replace(/^(\]\w{2,3}|\[\)\>|\+)/, '');
+  return s;
+}
+function onScan(code) {
+  code = cleanCode(code);
+  const now = Date.now();
+  if (code === lastCode && now - lastTime < 3000) return; // debounce
+  lastCode = code; lastTime = now;
+  if (navigator.vibrate) navigator.vibrate(80);
+  beep();
+  showAssign(code);
+}
+
+function beep() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.connect(g); g.connect(ctx.destination);
+    o.frequency.value = 880; g.gain.value = 0.15;
+    o.start(); o.stop(ctx.currentTime + 0.15);
+  } catch(e) {}
+}
+
+// ---------- assign ----------
+function showAssign(code) {
+  pendingCode = code;
+  stopScanner();
+  const input = document.getElementById('codeInput');
+  input.value = code;
+  updateHint();
+  input.oninput = updateHint;
+  document.getElementById('assignCard').classList.remove('hidden');
+  document.getElementById('nameInput').value = '';
+  document.getElementById('addrInput').value = '';
+  document.getElementById('ocrBox').innerHTML = '';
+  document.getElementById('newLocInput').classList.add('hidden');
+  fillLocSelect();
+  // duplicate check
+  const dup = store.packages.find(p => p.code === code && !p.done);
+  const warn = document.getElementById('dupWarn');
+  if (dup) {
+    warn.classList.remove('hidden');
+    warn.textContent = `⚠ Already in storage at ${dup.loc}${dup.name ? ' ('+dup.name+')' : ''} — arrived ${new Date(dup.ts).toLocaleString()}`;
+  } else warn.classList.add('hidden');
+  document.getElementById('nameInput').focus();
+}
+
+function fillLocSelect() {
+  const sel = document.getElementById('locSelect');
+  sel.innerHTML = '';
+  store.locations.forEach(l => {
+    const o = document.createElement('option'); o.value = l; o.textContent = l; sel.appendChild(o);
+  });
+  const o = document.createElement('option'); o.value = '__new'; o.textContent = '＋ New location…'; sel.appendChild(o);
+  sel.onchange = () => document.getElementById('newLocInput').classList.toggle('hidden', sel.value !== '__new');
+}
+
+document.getElementById('saveBtn').onclick = () => {
+  const code = cleanCode(document.getElementById('codeInput').value);
+  if (!code) { toast('Tracking number is empty'); return; }
+  let loc = document.getElementById('locSelect').value;
+  if (loc === '__new') {
+    loc = document.getElementById('newLocInput').value.trim();
+    if (!loc) { toast('Enter a location name'); return; }
+    if (!store.locations.includes(loc)) { store.locations = [...store.locations, loc]; }
+  }
+  const pkgs = store.packages;
+  pkgs.unshift({
+    code: code,
+    name: document.getElementById('nameInput').value.trim(),
+    addr: document.getElementById('addrInput').value.trim(),
+    loc, ts: Date.now(), done: false
+  });
+  store.packages = pkgs;
+  toast('Saved to ' + loc + ' ✓');
+  resetAssign();
+};
+
+document.getElementById('cancelBtn').onclick = resetAssign;
+
+// ---------- OCR: recipient name from label photo ----------
+const ocrInput = document.getElementById('ocrInput');
+const ocrBtn = document.getElementById('ocrBtn');
+ocrBtn.onclick = () => ocrInput.click();
+
+ocrInput.onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  ocrInput.value = '';
+  ocrBtn.disabled = true;
+  const origLabel = ocrBtn.textContent;
+  try {
+    const { data } = await Tesseract.recognize(file, 'nld+eng', {
+      logger: m => {
+        if (m.status === 'recognizing text')
+          ocrBtn.textContent = '⏳ Recognizing… ' + Math.round(m.progress * 100) + '%';
+        else
+          ocrBtn.textContent = '⏳ ' + m.status + '…';
+      }
+    });
+    showOcrLines(data.text);
+  } catch (err) {
+    toast('OCR error: ' + err);
+  }
+  ocrBtn.disabled = false;
+  ocrBtn.textContent = origLabel;
+};
+
+function showOcrLines(text) {
+  const lines = text.split('\n').map(l => l.trim()).filter(l => l.length > 2);
+  const box = document.getElementById('ocrBox');
+  if (!lines.length) { toast('Geen tekst gevonden — probeer een scherpere foto'); box.innerHTML = ''; return; }
+
+  // NL/BE label layouts:
+  //   NL: naam / straat+huisnr / "1234 AB Woonplaats"
+  //   BE: naam / straat+huisnr / "1000 Woonplaats" (postcode+plaats op één regel)
+  const pcRe = /\b\d{4}\s?[A-Z]{2}\b/i;            // NL postcode
+  const bePcRe = /^\d{4}\s+[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ' -]{2,}$/; // BE: "1000 Brussel"
+  const houseRe = /\d{1,5}\s*[a-zA-Z]{0,2}\b/;
+
+  const pcIdx = lines.findIndex(l => pcRe.test(l) || bePcRe.test(l));
+  let streetIdx = -1, nameIdx = -1;
+  if (pcIdx > 0) {
+    // street = line above postcode (contains house number)
+    if (houseRe.test(lines[pcIdx - 1])) streetIdx = pcIdx - 1;
+    // name = line above street (no long digit runs)
+    if (streetIdx > 0 && !/\d{4,}/.test(lines[streetIdx - 1]) && /[A-Za-z]{2,}/.test(lines[streetIdx - 1])) {
+      nameIdx = streetIdx - 1;
+    }
+    // BE fallback: if no street found, name may be directly above postcode
+    if (streetIdx < 0 && pcIdx > 0 && !/\d{4,}/.test(lines[pcIdx - 1]) && /[A-Za-z]{2,}/.test(lines[pcIdx - 1])) {
+      nameIdx = pcIdx - 1;
+    }
+  }
+
+  box.innerHTML = '<p class="hint" style="margin-top:10px">Tik op een regel om in te vullen (groen = suggestion):</p>' +
+    lines.map((l, i) => {
+      let cls = 'ocr-chip', tag = '';
+      if (i === nameIdx) { cls += ' suggested'; tag = ' 👤 naam'; }
+      else if (i === streetIdx || i === pcIdx) { cls += ' suggested'; tag = ' 🏠 adres'; }
+      return `<button class="${cls}" data-idx="${i}">${esc(l)}${tag}</button>`;
+    }).join('');
+
+  box.querySelectorAll('.ocr-chip').forEach(b => b.onclick = () => {
+    const idx = parseInt(b.dataset.idx);
+    const line = lines[idx];
+    if (idx === nameIdx) {
+      document.getElementById('nameInput').value = line;
+      toast('Naam ingevuld ✓');
+    } else {
+      const addrEl = document.getElementById('addrInput');
+      addrEl.value = addrEl.value ? addrEl.value + ', ' + line : line;
+      toast('Adres toegevoegd ✓');
+    }
+  });
+}
+
+function updateHint() {
+  const v = document.getElementById('codeInput').value.trim();
+  document.getElementById('scanHint').textContent = v ? 'Search later with last digits: ' + v.slice(-4) : '';
+}
+
+function resetAssign() {
+  pendingCode = null;
+  document.getElementById('assignCard').classList.add('hidden');
+  document.getElementById('dupWarn').classList.add('hidden');
+  if (!scanning) startScanner();
+}
+
+// ---------- manual ----------
+document.getElementById('manualBtn').onclick = () => {
+  const code = document.getElementById('manualCode').value.trim();
+  if (!code) { toast('Enter a tracking number'); return; }
+  document.getElementById('manualCode').value = '';
+  showAssign(code);
+};
+
+// ---------- find ----------
+document.getElementById('searchInput').addEventListener('input', renderResults);
+document.getElementById('searchBtn').onclick = renderResults;
+
+function renderResults() {
+  const q = document.getElementById('searchInput').value.trim().toLowerCase();
+  const pkgs = store.packages.filter(p =>
+    !q || p.code.toLowerCase().includes(q) || (p.name||'').toLowerCase().includes(q) || (p.addr||'').toLowerCase().includes(q) || p.loc.toLowerCase().includes(q)
+  );
+  const box = document.getElementById('results');
+  document.getElementById('statIn').textContent = store.packages.filter(p=>!p.done).length;
+  document.getElementById('statOut').textContent = store.packages.filter(p=>p.done).length;
+  if (!pkgs.length) {
+    box.innerHTML = '<div class="empty">No parcels found' + (q ? ' for "'+q+'"' : '') + '</div>';
+    return;
+  }
+  // group by location
+  const groups = {};
+  pkgs.forEach(p => { (groups[p.loc] = groups[p.loc] || []).push(p); });
+  box.innerHTML = Object.keys(groups).sort().map(loc => `
+    <div class="card">
+      <h2>📍 ${esc(loc)}</h2>
+      ${groups[loc].map(p => `
+        <div class="pkg ${p.done?'done':''}">
+          <div>
+            <div class="track">${esc(p.code)}</div>
+            <div class="meta">${p.name ? esc(p.name)+' · ' : ''}${p.addr ? esc(p.addr)+' · ' : ''}${new Date(p.ts).toLocaleDateString()} ${new Date(p.ts).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}${p.done?' · ✓ picked up':''}</div>
+          </div>
+          <div class="pkg-actions">
+            <button class="icon-btn ${p.done?'':'green'}" onclick="toggleDone('${p.ts}')">${p.done?'↩':'✓'}</button>
+            <button class="icon-btn" onclick="movePkg('${p.ts}')">→</button>
+          </div>
+        </div>`).join('')}
+    </div>`).join('');
+}
+
+function toggleDone(ts) {
+  const pkgs = store.packages;
+  const p = pkgs.find(x => String(x.ts) === ts);
+  if (p) { p.done = !p.done; store.packages = pkgs; renderResults(); toast(p.done ? 'Marked as picked up' : 'Back in storage'); }
+}
+
+function movePkg(ts) {
+  const pkgs = store.packages;
+  const p = pkgs.find(x => String(x.ts) === ts);
+  if (!p) return;
+  const locs = store.locations;
+  const i = locs.indexOf(p.loc);
+  const next = locs[(i + 1) % locs.length];
+  p.loc = next; store.packages = pkgs; renderResults();
+  toast('Moved to ' + next);
+}
+
+// ---------- settings ----------
+function renderLocations() {
+  const box = document.getElementById('locList');
+  box.innerHTML = store.locations.map(l => {
+    const n = store.packages.filter(p => p.loc === l && !p.done).length;
+    return `<div class="pkg" style="margin-bottom:6px"><div><strong>${esc(l)}</strong> <span class="meta">(${n} inside)</span></div>
+      <button class="icon-btn" onclick="removeLoc('${esc(l)}')">🗑</button></div>`;
+  }).join('') || '<div class="empty">No locations yet</div>';
+}
+
+document.getElementById('addLocBtn').onclick = () => {
+  const v = document.getElementById('newLocName').value.trim();
+  if (!v) return;
+  if (!store.locations.includes(v)) { store.locations = [...store.locations, v]; }
+  document.getElementById('newLocName').value = '';
+  renderLocations(); toast('Location added');
+};
+
+function removeLoc(l) {
+  const inside = store.packages.filter(p => p.loc === l && !p.done).length;
+  if (inside && !confirm(`${inside} parcel(s) still inside ${l}. Remove location anyway?`)) return;
+  store.locations = store.locations.filter(x => x !== l);
+  renderLocations();
+}
+
+document.getElementById('clearDoneBtn').onclick = () => {
+  if (!confirm('Remove all picked-up parcels from the list?')) return;
+  store.packages = store.packages.filter(p => !p.done);
+  updateBadge(); toast('List cleaned');
+};
+
+document.getElementById('exportBtn').onclick = () => {
+  const blob = new Blob([JSON.stringify({packages: store.packages, locations: store.locations}, null, 2)], {type:'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'parcel-backup-' + new Date().toISOString().slice(0,10) + '.json';
+  a.click();
+};
+
+function updateBadge() {
+  document.getElementById('countBadge').textContent = store.packages.filter(p=>!p.done).length;
+}
+
+function esc(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+
+updateBadge();
+</script>
+</body>
+</html>
