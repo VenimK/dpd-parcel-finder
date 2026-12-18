@@ -44,6 +44,9 @@
   .dup-warn { background:#fff3cd; border:1px solid #ffe08a; border-radius:10px; padding:10px; margin-top:10px; font-size:14px; }
   .ocr-chip { display:block; width:100%; text-align:left; border:1px solid #ccd; background:#fff; border-radius:8px; padding:8px 10px; margin-top:6px; font-size:14px; cursor:pointer; }
   .ocr-chip.suggested { border-color:var(--green); background:#e3f6e9; font-weight:600; }
+  #cropWrap { position:relative; width:100%; border-radius:10px; overflow:hidden; background:#000; }
+  #cropImg { width:100%; display:block; }
+  #cropBox { position:absolute; border:2px solid var(--yellow); background:rgba(255,212,0,.15); box-shadow:0 0 0 2000px rgba(0,0,0,.45); touch-action:none; }
   .search-row { display:flex; gap:8px; }
   .search-row input { margin-top:0; }
   .search-row .btn { width:auto; margin-top:0; padding:12px 18px; }
@@ -83,6 +86,14 @@
       <button class="btn btn-ghost" id="ocrBtn">📷 Foto van label → herken naam & adres</button>
       <input type="file" id="ocrInput" accept="image/*" capture="environment" class="hidden">
       <p class="hint">Tip: houd je telefoon ±20–30 cm boven het label, recht van boven, goede verlichting. Laat het adresblok het grootste deel van de foto vullen — hoe groter de tekst, hoe beter de herkenning.</p>
+      <div id="cropModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:200;display:flex;flex-direction:column;padding:12px">
+        <p style="color:#fff;font-size:14px;margin-bottom:8px">Trek een kader rond het <strong>adresblok</strong> (naam + straat + postcode), dan tik op Herken.</p>
+        <div id="cropWrap"><img id="cropImg" alt=""><div id="cropBox"></div></div>
+        <div style="display:flex;gap:8px;margin-top:10px">
+          <button class="btn btn-yellow" id="cropOkBtn" style="margin-top:0">✂ Herken geknipte deel</button>
+          <button class="btn btn-ghost" id="cropCancelBtn" style="margin-top:0">Hele foto</button>
+        </div>
+      </div>
       <div id="ocrBox"></div>
       <label>Shelf / location</label>
       <select id="locSelect"></select>
@@ -313,12 +324,74 @@ ocrInput.onchange = async (e) => {
   const file = e.target.files[0];
   if (!file) return;
   ocrInput.value = '';
+  // toon crop-screen: gebruiker kader rond adresblok
+  const url = URL.createObjectURL(file);
+  const img = document.getElementById('cropImg');
+  img.src = url;
+  const box = document.getElementById('cropBox');
+  box.style.left = '10%'; box.style.top = '10%';
+  box.style.width = '80%'; box.style.height = '35%';
+  document.getElementById('cropModal').classList.remove('hidden');
+  currentFile = file;
+};
+
+let currentFile = null;
+
+// sleepbaar kader (touch + mouse)
+(function initCropDrag() {
+  const wrap = document.getElementById('cropWrap');
+  const box = document.getElementById('cropBox');
+  let dragging = false;
+  function pos(e) {
+    const r = wrap.getBoundingClientRect();
+    const t = e.touches ? e.touches[0] : e;
+    return { x: Math.max(0, Math.min(r.width, t.clientX - r.left)), y: Math.max(0, Math.min(r.height, t.clientY - r.top)) };
+  }
+  wrap.addEventListener('pointerdown', e => { dragging = true; const p = pos(e); box.dataset.sx = p.x; box.dataset.sy = p.y; box.style.left = p.x+'px'; box.style.top = p.y+'px'; box.style.width='0px'; box.style.height='0px'; e.preventDefault(); });
+  wrap.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    const p = pos(e);
+    const sx = +box.dataset.sx, sy = +box.dataset.sy;
+    box.style.left = Math.min(sx, p.x)+'px'; box.style.top = Math.min(sy, p.y)+'px';
+    box.style.width = Math.abs(p.x - sx)+'px'; box.style.height = Math.abs(p.y - sy)+'px';
+  });
+  window.addEventListener('pointerup', () => dragging = false);
+})();
+
+document.getElementById('cropCancelBtn').onclick = () => {
+  document.getElementById('cropModal').classList.add('hidden');
+  runOcr(currentFile, null);
+};
+
+document.getElementById('cropOkBtn').onclick = () => {
+  document.getElementById('cropModal').classList.add('hidden');
+  runOcr(currentFile, 'crop');
+};
+
+async function runOcr(file, mode) {
+  if (!file) return;
   ocrBtn.disabled = true;
   const origLabel = ocrBtn.textContent;
   try {
     ocrBtn.textContent = '⏳ Beeld verwerken…';
-    const canvas = await preprocessImage(file);
-    const { data } = await Tesseract.recognize(canvas, 'nld+eng', {
+    let source = file;
+    if (mode === 'crop') {
+      const img = document.getElementById('cropImg');
+      const box = document.getElementById('cropBox');
+      const wrap = document.getElementById('cropWrap');
+      const scale = img.naturalWidth / wrap.clientWidth;
+      const sx = parseFloat(box.style.left) * scale;
+      const sy = parseFloat(box.style.top) * scale;
+      const sw = parseFloat(box.style.width) * scale;
+      const sh = parseFloat(box.style.height) * scale;
+      if (sw < 20 || sh < 20) { toast('Kader te klein — probeer opnieuw'); ocrBtn.disabled = false; ocrBtn.textContent = origLabel; return; }
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(sw); canvas.height = Math.round(sh);
+      canvas.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+      source = canvas;
+    }
+    const processed = await preprocessImage(source);
+    const { data } = await Tesseract.recognize(processed, 'nld+eng', {
       logger: m => {
         if (m.status === 'recognizing text')
           ocrBtn.textContent = '⏳ Herkennen… ' + Math.round(m.progress * 100) + '%';
@@ -332,7 +405,7 @@ ocrInput.onchange = async (e) => {
   }
   ocrBtn.disabled = false;
   ocrBtn.textContent = origLabel;
-};
+}
 
 // Opschonen voor OCR: 2x opschalen + grijs + contrast verhoging.
 // Thermische labels met kleine tekst worden hierdoor veel beter herkend.
@@ -372,10 +445,10 @@ function showOcrLines(data) {
   if (avgConf < 50) toast('⚠ OCR onzeker (' + Math.round(avgConf) + '%) — controleer de regels goed');
 
   // NL/BE label layouts:
-  //   NL: naam / straat+huisnr / "1234 AB Woonplaats"
-  //   BE: naam / straat+huisnr / "1000 Woonplaats" (postcode+plaats op één regel)
-  const pcRe = /\b\d{4}\s?[A-Z]{2}\b/i;            // NL postcode
-  const bePcRe = /^\d{4}\s+[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ' -]{2,}$/; // BE: "1000 Brussel"
+  //   NL: naam / straat+huisnr / "1234 AB Woonplaats" of "5657DZ EINDHOVEN"
+  //   BE: naam / straat+huisnr / "1000 Woonplaats" of "BE-3150 HAACHT"
+  const pcRe = /\b\d{4}\s?[A-Z]{2}\b/i;                     // NL postcode (met of zonder spatie)
+  const bePcRe = /\b(?:BE-)?\d{4}\s+[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ' -]{2,}\b/; // BE: "1000 Brussel", "BE-3150 HAACHT"
   const houseRe = /\d{1,5}\s*[a-zA-Z]{0,2}\b/;
 
   const pcIdx = lines.findIndex(l => pcRe.test(l) || bePcRe.test(l));
@@ -387,8 +460,8 @@ function showOcrLines(data) {
     if (streetIdx > 0 && !/\d{4,}/.test(lines[streetIdx - 1]) && /[A-Za-z]{2,}/.test(lines[streetIdx - 1])) {
       nameIdx = streetIdx - 1;
     }
-    // BE fallback: if no street found, name may be directly above postcode
-    if (streetIdx < 0 && pcIdx > 0 && !/\d{4,}/.test(lines[pcIdx - 1]) && /[A-Za-z]{2,}/.test(lines[pcIdx - 1])) {
+    // fallback: name may be directly above postcode (geen straatregel herkend)
+    if (nameIdx < 0 && !/\d{4,}/.test(lines[pcIdx - 1]) && /[A-Za-z]{2,}/.test(lines[pcIdx - 1])) {
       nameIdx = pcIdx - 1;
     }
   }
