@@ -64,6 +64,7 @@
   <span style="font-size:22px">📦</span>
   <h1>Parcel Finder</h1>
   <span class="badge" id="countBadge">0</span>
+  <span id="ver" style="margin-left:auto;font-size:11px;opacity:.7">v8</span>
 </header>
 
 <main>
@@ -437,7 +438,8 @@ async function runOcr(file, mode) {
       source = canvas;
     }
     const processed = await preprocessImage(source);
-    const { data } = await Tesseract.recognize(processed, 'nld+eng', {
+    // 'eng' alleen = sneller (kleiner model, sufficient voor namen/adressen)
+    const { data } = await Tesseract.recognize(processed, 'eng', {
       logger: m => {
         if (m.status === 'recognizing text')
           ocrBtn.textContent = '⏳ Herkennen… ' + Math.round(m.progress * 100) + '%';
