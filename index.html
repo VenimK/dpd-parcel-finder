@@ -64,7 +64,7 @@
   <span style="font-size:22px">📦</span>
   <h1>Parcel Finder</h1>
   <span class="badge" id="countBadge">0</span>
-  <span id="ver" style="margin-left:auto;font-size:11px;opacity:.7">v8</span>
+  <span id="ver" style="margin-left:auto;font-size:11px;opacity:.7">v9</span>
 </header>
 
 <main>
@@ -411,6 +411,97 @@ document.getElementById('cropOkBtn').onclick = () => {
   runOcr(currentFile, 'crop');
 };
 
+// ---------- PaddleOCR engine (hoofd-engine, lazy loaded + gecached) ----------
+let paddleOcrPromise = null;
+
+function getPaddleOcr() {
+  if (!paddleOcrPromise) {
+    paddleOcrPromise = (async () => {
+      const { PaddleOCR } = await import('https://cdn.jsdelivr.net/npm/@paddleocr/paddleocr-js@0.4.2/+esm');
+      const det = await getCachedModel('PP-OCRv6_tiny_det');
+      const rec = await getCachedModel('PP-OCRv6_tiny_rec');
+      return PaddleOCR.create({
+        textDetectionModelName: 'PP-OCRv6_tiny_det',
+        textDetectionModelAsset: { url: det },
+        textRecognitionModelName: 'PP-OCRv6_tiny_rec',
+        textRecognitionModelAsset: { url: rec },
+        ortOptions: { backend: 'auto' }
+      });
+    })().catch(err => { paddleOcrPromise = null; throw err; });
+  }
+  return paddleOcrPromise;
+}
+
+// Model downloaden via eigen fetch (Baidu CDN heeft wisselende CORS headers)
+// met HuggingFace-fallback, en in Cache Storage stoppen.
+const BOS = 'https://paddle-model-ecology.bj.bcebos.com/paddlex/official_inference_model/paddle3.0.0/';
+const HF = 'https://huggingface.co/PaddlePaddle/';
+
+async function getBytes(url) {
+  const r = await fetch(url, { mode: 'cors' });
+  if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + url);
+  return new Uint8Array(await r.arrayBuffer());
+}
+
+async function getCachedModel(name) {
+  let cache = null;
+  try { cache = await caches.open('ocr-models-v1'); } catch (e) {}
+  const key = '/models/' + name + '.tar';
+  if (cache) {
+    try {
+      const hit = await cache.match(key);
+      if (hit) return URL.createObjectURL(await hit.blob());
+    } catch (e) {}
+  }
+  let blob;
+  for (const q of ['', '?src=parcelfinder', '?r=' + Math.random().toString(36).slice(2)]) {
+    try { blob = new Blob([await getBytes(BOS + name + '_onnx_infer.tar' + q)]); break; }
+    catch (e) { /* probeer opnieuw / fallback */ }
+  }
+  if (!blob) {
+    // zelfde ONNX-bestanden, andere host
+    const base = HF + name + '_onnx/resolve/main/';
+    const [onnx, yml] = await Promise.all([getBytes(base + 'inference.onnx'), getBytes(base + 'inference.yml')]);
+    blob = buildTar([{ name: 'inference.onnx', bytes: onnx }, { name: 'inference.yml', bytes: yml }]);
+  }
+  if (cache) { try { await cache.put(key, new Response(blob)); } catch (e) {} }
+  return URL.createObjectURL(blob);
+}
+
+// Minimal ustar-tar writer (SDK verwacht ongecomprimeerde .tar)
+function buildTar(files) {
+  const blocks = [];
+  const enc = new TextEncoder();
+  for (const f of files) {
+    const header = new Uint8Array(512);
+    const put = (off, str) => { const b = enc.encode(str); header.set(b.subarray(0, 512 - off), off); };
+    // octal veld: len-1 cijfers + null terminator
+    const oct = (n, len) => n.toString(8).padStart(len - 1, '0') + '\0';
+    put(0, f.name);                       // naam (0-100)
+    put(100, oct(0o644, 8));              // mode
+    put(108, oct(0, 8));                  // uid
+    put(116, oct(0, 8));                  // gid
+    put(124, oct(f.bytes.length, 12));    // grootte
+    put(136, oct(Math.floor(Date.now() / 1000), 12)); // mtime
+    // checksum-veld (148-156) blijft spaties voor de som
+    for (let i = 148; i < 156; i++) header[i] = 0x20;
+    header[156] = 0x30;                   // typeflag '0' = gewoon bestand
+    put(257, 'ustar\0');                  // magic
+    put(263, '00');                       // versie
+    // checksum = som van alle bytes, checksum-veld als spaties
+    let sum = 0; for (let i = 0; i < 512; i++) sum += header[i];
+    put(148, oct(sum, 8));
+    blocks.push(header, f.bytes);
+    const pad = (512 - f.bytes.length % 512) % 512;
+    if (pad) blocks.push(new Uint8Array(pad));
+  }
+  blocks.push(new Uint8Array(1024)); // end-of-archive (2 null blocks)
+  const total = blocks.reduce((s, b) => s + b.length, 0);
+  const out = new Uint8Array(total); let off = 0;
+  for (const b of blocks) { out.set(b, off); off += b.length; }
+  return out;
+}
+
 async function runOcr(file, mode) {
   if (!file) return;
   ocrBtn.disabled = true;
@@ -438,16 +529,33 @@ async function runOcr(file, mode) {
       source = canvas;
     }
     const processed = await preprocessImage(source);
-    // 'eng' alleen = sneller (kleiner model, sufficient voor namen/adressen)
-    const { data } = await Tesseract.recognize(processed, 'eng', {
-      logger: m => {
-        if (m.status === 'recognizing text')
-          ocrBtn.textContent = '⏳ Herkennen… ' + Math.round(m.progress * 100) + '%';
-        else
-          ocrBtn.textContent = '⏳ ' + m.status + '…';
-      }
-    });
-    showOcrLines(data);
+    let result;
+    // Hoofd-engine: PaddleOCR (PP-OCRv6 tiny) — snel, goed met gedrukte tekst
+    try {
+      ocrBtn.textContent = '⏳ Model laden…';
+      const ocr = await getPaddleOcr();
+      ocrBtn.textContent = '⏳ Herkennen (PaddleOCR)…';
+      const [res] = await ocr.predict(processed);
+      if (!res || !res.items || !res.items.length) throw new Error('geen tekst gevonden');
+      result = {
+        text: res.items.map(i => i.text).join('\n'),
+        words: res.items.map(i => ({ confidence: (i.score || 0) * 100 }))
+      };
+    } catch (err) {
+      // Fallback: Tesseract (altijd beschikbaar)
+      console.warn('PaddleOCR failed, fallback naar Tesseract:', err);
+      ocrBtn.textContent = '⏳ Herkennen (Tesseract)…';
+      const { data } = await Tesseract.recognize(processed, 'eng', {
+        logger: m => {
+          if (m.status === 'recognizing text')
+            ocrBtn.textContent = '⏳ Herkennen… ' + Math.round(m.progress * 100) + '%';
+          else
+            ocrBtn.textContent = '⏳ ' + m.status + '…';
+        }
+      });
+      result = data;
+    }
+    showOcrLines(result);
   } catch (err) {
     toast('OCR fout: ' + (err && err.message ? err.message : err));
   }
