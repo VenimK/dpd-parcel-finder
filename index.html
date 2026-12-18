@@ -728,17 +728,35 @@ function onFindScan(raw) {
   const now = Date.now();
   if (raw === lastFind && now - lastFindTime < 3000) return;
   lastFind = raw; lastFindTime = now;
-  const code = cleanCode(raw);
-  // DPD QR codes zijn vaak URLs met het trackingnummer erin — pak de cijfers
-  const digits = code.replace(/\D/g, '');
-  // zoek op volledige code, of op de laatste 14 cijfers ( DPD parcel number)
-  let match = store.packages.find(p => !p.done && p.code === code);
-  if (!match && digits.length >= 14) {
-    const tail = digits.slice(-14);
-    match = store.packages.find(p => !p.done && p.code.replace(/\D/g, '').endsWith(tail));
+  // DPD E-Label QR = GS1 structuur: [GS] velden, parcel number = 14 cijfers
+  // Voorbeeld: [)>RS01 GS 02 GS 5656AE GS NL GS 101 GS 05222835035000 GS...
+  // Strategy: extract candidate 14-digit parcel numbers from the raw string.
+  const candidates = [];
+  // 1) split on GS (\x1d) and US (\x1f) control chars, look for 14-digit tokens
+  const tokens = String(raw).split(/[\x1d\x1f]/);
+  for (const t of tokens) {
+    const m = t.match(/\b(\d{14})\b/);
+    if (m) candidates.push(m[1]);
   }
-  if (!match && digits.length >= 4) {
-    const tail4 = digits.slice(-4);
+  // 2) fallback: any 14-digit run in the whole string
+  const all = String(raw).match(/\d{14}/g);
+  if (all) candidates.push(...all);
+  // 3) also try the cleaned code itself
+  const code = cleanCode(raw);
+  const codeDigits = code.replace(/\D/g, '');
+  if (codeDigits.length >= 14) candidates.push(codeDigits.slice(-14));
+
+  // match against stored parcels: the 14-digit parcel number sits in the
+  // MIDDLE of the 28-digit barcode (ZIP+parcel+service+country+check),
+  // so use includes, not endsWith
+  let match = null;
+  for (const cand of candidates) {
+    match = store.packages.find(p => !p.done && p.code.replace(/\D/g, '').includes(cand));
+    if (match) break;
+  }
+  // last resort: last 4 digits
+  if (!match && candidates.length) {
+    const tail4 = candidates[0].slice(-4);
     match = store.packages.find(p => !p.done && p.code.endsWith(tail4));
   }
   if (navigator.vibrate) navigator.vibrate(80);
