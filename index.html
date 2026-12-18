@@ -419,6 +419,10 @@ async function runOcr(file, mode) {
     let source = file;
     if (mode === 'crop') {
       const img = document.getElementById('cropImg');
+      // wacht tot de foto geladen is (anders is naturalWidth 0)
+      if (!img.complete || !img.naturalWidth) {
+        await new Promise(r => { img.onload = r; img.onerror = r; });
+      }
       const box = document.getElementById('cropBox');
       const wrap = document.getElementById('cropWrap');
       const scale = img.naturalWidth / wrap.clientWidth;
@@ -443,25 +447,43 @@ async function runOcr(file, mode) {
     });
     showOcrLines(data);
   } catch (err) {
-    toast('OCR error: ' + err);
+    toast('OCR fout: ' + (err && err.message ? err.message : err));
   }
   ocrBtn.disabled = false;
   ocrBtn.textContent = origLabel;
 }
 
-// Opschonen voor OCR: 2x opschalen + grijs + contrast verhoging.
-// Thermische labels met kleine tekst worden hierdoor veel beter herkend.
-async function preprocessImage(file) {
-  const bmp = await createImageBitmap(file);
+// Laad een bron (File of canvas) naar een canvas, 2x opschalen + contrast.
+// Vermijdt createImageBitmap ( faalt op sommige Android-chromes).
+function loadImgEl(src) {
+  return new Promise((res, rej) => {
+    const im = new Image();
+    im.onload = () => res(im);
+    im.onerror = () => rej(new Error('Kon de foto niet laden'));
+    im.src = src;
+  });
+}
+
+async function preprocessImage(source) {
+  let drawable, srcW, srcH;
+  if (source instanceof HTMLCanvasElement) {
+    drawable = source; srcW = source.width; srcH = source.height;
+  } else {
+    const url = URL.createObjectURL(source);
+    const im = await loadImgEl(url);
+    drawable = im; srcW = im.naturalWidth; srcH = im.naturalHeight;
+    URL.revokeObjectURL(url);
+  }
+  if (!srcW || !srcH) throw new Error('Leeg beeld');
   let scale = 2;
-  if (bmp.width * 2 > 2400) scale = 2400 / bmp.width;
+  if (srcW * 2 > 2400) scale = 2400 / srcW;
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(bmp.width * scale);
-  canvas.height = Math.round(bmp.height * scale);
+  canvas.width = Math.round(srcW * scale);
+  canvas.height = Math.round(srcH * scale);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  ctx.drawImage(drawable, 0, 0, canvas.width, canvas.height);
   const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
   const d = img.data;
   for (let i = 0; i < d.length; i += 4) {
