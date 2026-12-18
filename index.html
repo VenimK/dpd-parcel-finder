@@ -87,10 +87,11 @@
       <input type="file" id="ocrInput" accept="image/*" capture="environment" class="hidden">
       <p class="hint">Tip: houd je telefoon ±20–30 cm boven het label, recht van boven, goede verlichting. Laat het adresblok het grootste deel van de foto vullen — hoe groter de tekst, hoe beter de herkenning.</p>
       <div id="cropModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:200;display:flex;flex-direction:column;padding:12px">
-        <p style="color:#fff;font-size:14px;margin-bottom:8px">Trek een kader rond het <strong>adresblok</strong> (naam + straat + postcode), dan tik op Herken.</p>
+        <p style="color:#fff;font-size:14px;margin-bottom:8px">Trek een kader rond het <strong>adresblok</strong> (naam + straat + postcode). DPD-print: adresblok zit linksonboven op het label.</p>
         <div id="cropWrap"><img id="cropImg" alt=""><div id="cropBox"></div></div>
-        <div style="display:flex;gap:8px;margin-top:10px">
-          <button class="btn btn-yellow" id="cropOkBtn" style="margin-top:0">✂ Herken geknipte deel</button>
+        <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+          <button class="btn btn-yellow" id="cropOkBtn" style="margin-top:0;flex:1">✂ Herken geknipte deel</button>
+          <button class="btn btn-ghost" id="cropPresetBtn" style="margin-top:0">⌐ Linksonboven</button>
           <button class="btn btn-ghost" id="cropCancelBtn" style="margin-top:0">Hele foto</button>
         </div>
       </div>
@@ -361,6 +362,13 @@ let currentFile = null;
 document.getElementById('cropCancelBtn').onclick = () => {
   document.getElementById('cropModal').classList.add('hidden');
   runOcr(currentFile, null);
+};
+
+// preset: DPD GeoLabel adresblok zit linksonboven (naam/straat/postcode/regel)
+document.getElementById('cropPresetBtn').onclick = () => {
+  const box = document.getElementById('cropBox');
+  box.style.left = '3%'; box.style.top = '8%';
+  box.style.width = '55%'; box.style.height = '40%';
 };
 
 document.getElementById('cropOkBtn').onclick = () => {
