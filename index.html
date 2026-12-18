@@ -46,7 +46,8 @@
   .ocr-chip.suggested { border-color:var(--green); background:#e3f6e9; font-weight:600; }
   #cropWrap { position:relative; width:100%; border-radius:10px; overflow:hidden; background:#000; }
   #cropImg { width:100%; display:block; }
-  #cropBox { position:absolute; border:2px solid var(--yellow); background:rgba(255,212,0,.15); box-shadow:0 0 0 2000px rgba(0,0,0,.45); touch-action:none; }
+  #cropBox { position:absolute; border:2px solid var(--yellow); background:rgba(255,212,0,.15); box-shadow:0 0 0 2000px rgba(0,0,0,.45); touch-action:none; cursor:move; }
+  #cropHandle { position:absolute; right:-14px; bottom:-14px; width:36px; height:36px; background:var(--yellow); border-radius:50%; box-shadow:0 1px 4px rgba(0,0,0,.5); }
   .search-row { display:flex; gap:8px; }
   .search-row input { margin-top:0; }
   .search-row .btn { width:auto; margin-top:0; padding:12px 18px; }
@@ -88,7 +89,7 @@
       <p class="hint">Tip: houd je telefoon ±20–30 cm boven het label, recht van boven, goede verlichting. Laat het adresblok het grootste deel van de foto vullen — hoe groter de tekst, hoe beter de herkenning.</p>
       <div id="cropModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:200;display:flex;flex-direction:column;padding:12px">
         <p style="color:#fff;font-size:14px;margin-bottom:8px">Trek een kader rond het <strong>adresblok</strong> (naam + straat + postcode). DPD-print: adresblok zit linksonboven op het label.</p>
-        <div id="cropWrap"><img id="cropImg" alt=""><div id="cropBox"></div></div>
+        <div id="cropWrap"><img id="cropImg" alt=""><div id="cropBox"><div id="cropHandle"></div></div></div>
         <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
           <button class="btn btn-yellow" id="cropOkBtn" style="margin-top:0;flex:1">✂ Herken geknipte deel</button>
           <button class="btn btn-ghost" id="cropPresetBtn" style="margin-top:0">⌐ Linksonboven</button>
@@ -330,33 +331,66 @@ ocrInput.onchange = async (e) => {
   const img = document.getElementById('cropImg');
   img.src = url;
   const box = document.getElementById('cropBox');
-  box.style.left = '10%'; box.style.top = '10%';
-  box.style.width = '80%'; box.style.height = '35%';
+  box.style.left = '5%'; box.style.top = '10%';
+  box.style.width = '70%'; box.style.height = '45%';
   document.getElementById('cropModal').classList.remove('hidden');
   currentFile = file;
 };
 
 let currentFile = null;
 
-// sleepbaar kader (touch + mouse)
+// Kader interactie:
+//  - sleep binnen het kader => verplaatsen
+//  - sleep de gele bol (rechtsonder) => formaat aanpassen
+//  - tik/sleep buiten het kader => nieuw kader tekenen
 (function initCropDrag() {
   const wrap = document.getElementById('cropWrap');
   const box = document.getElementById('cropBox');
-  let dragging = false;
+  const handle = document.getElementById('cropHandle');
+  let mode = null; // 'move' | 'resize' | 'draw'
+  let sx = 0, sy = 0, sl = 0, st = 0, sw = 0, sh = 0;
+
   function pos(e) {
     const r = wrap.getBoundingClientRect();
-    const t = e.touches ? e.touches[0] : e;
-    return { x: Math.max(0, Math.min(r.width, t.clientX - r.left)), y: Math.max(0, Math.min(r.height, t.clientY - r.top)) };
+    return { x: Math.max(0, Math.min(r.width, e.clientX - r.left)), y: Math.max(0, Math.min(r.height, e.clientY - r.top)) };
   }
-  wrap.addEventListener('pointerdown', e => { dragging = true; const p = pos(e); box.dataset.sx = p.x; box.dataset.sy = p.y; box.style.left = p.x+'px'; box.style.top = p.y+'px'; box.style.width='0px'; box.style.height='0px'; e.preventDefault(); });
-  wrap.addEventListener('pointermove', e => {
-    if (!dragging) return;
+
+  wrap.addEventListener('pointerdown', e => {
     const p = pos(e);
-    const sx = +box.dataset.sx, sy = +box.dataset.sy;
-    box.style.left = Math.min(sx, p.x)+'px'; box.style.top = Math.min(sy, p.y)+'px';
-    box.style.width = Math.abs(p.x - sx)+'px'; box.style.height = Math.abs(p.y - sy)+'px';
+    if (e.target === handle) {
+      mode = 'resize';
+    } else if (e.target === box || box.contains(e.target)) {
+      mode = 'move';
+    } else {
+      mode = 'draw';
+      box.style.left = p.x + 'px'; box.style.top = p.y + 'px';
+      box.style.width = '0px'; box.style.height = '0px';
+    }
+    sx = p.x; sy = p.y;
+    sl = parseFloat(box.style.left); st = parseFloat(box.style.top);
+    sw = parseFloat(box.style.width); sh = parseFloat(box.style.height);
+    wrap.setPointerCapture(e.pointerId);
+    e.preventDefault();
   });
-  window.addEventListener('pointerup', () => dragging = false);
+
+  wrap.addEventListener('pointermove', e => {
+    if (!mode) return;
+    const p = pos(e);
+    if (mode === 'move') {
+      box.style.left = Math.max(0, Math.min(wrap.clientWidth - sw, sl + p.x - sx)) + 'px';
+      box.style.top = Math.max(0, Math.min(wrap.clientHeight - sh, st + p.y - sy)) + 'px';
+    } else if (mode === 'resize') {
+      box.style.width = Math.max(30, Math.min(wrap.clientWidth - sl, sw + p.x - sx)) + 'px';
+      box.style.height = Math.max(30, Math.min(wrap.clientHeight - st, sh + p.y - sy)) + 'px';
+    } else {
+      box.style.left = Math.min(sx, p.x) + 'px'; box.style.top = Math.min(sy, p.y) + 'px';
+      box.style.width = Math.abs(p.x - sx) + 'px'; box.style.height = Math.abs(p.y - sy) + 'px';
+    }
+  });
+
+  const end = () => { mode = null; };
+  wrap.addEventListener('pointerup', end);
+  wrap.addEventListener('pointercancel', end);
 })();
 
 document.getElementById('cropCancelBtn').onclick = () => {
@@ -368,7 +402,7 @@ document.getElementById('cropCancelBtn').onclick = () => {
 document.getElementById('cropPresetBtn').onclick = () => {
   const box = document.getElementById('cropBox');
   box.style.left = '3%'; box.style.top = '8%';
-  box.style.width = '55%'; box.style.height = '40%';
+  box.style.width = '60%'; box.style.height = '45%';
 };
 
 document.getElementById('cropOkBtn').onclick = () => {
