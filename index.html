@@ -332,8 +332,8 @@ ocrInput.onchange = async (e) => {
   const img = document.getElementById('cropImg');
   img.src = url;
   const box = document.getElementById('cropBox');
-  box.style.left = '5%'; box.style.top = '10%';
-  box.style.width = '70%'; box.style.height = '45%';
+  box.style.left = '2%'; box.style.top = '4%';
+  box.style.width = '62%'; box.style.height = '55%';
   document.getElementById('cropModal').classList.remove('hidden');
   currentFile = file;
 };
@@ -402,8 +402,8 @@ document.getElementById('cropCancelBtn').onclick = () => {
 // preset: DPD GeoLabel adresblok zit linksonboven (naam/straat/postcode/regel)
 document.getElementById('cropPresetBtn').onclick = () => {
   const box = document.getElementById('cropBox');
-  box.style.left = '3%'; box.style.top = '8%';
-  box.style.width = '60%'; box.style.height = '45%';
+  box.style.left = '2%'; box.style.top = '4%';
+  box.style.width = '62%'; box.style.height = '55%';
 };
 
 document.getElementById('cropOkBtn').onclick = async () => {
