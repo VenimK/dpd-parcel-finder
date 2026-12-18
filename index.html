@@ -406,9 +406,30 @@ document.getElementById('cropPresetBtn').onclick = () => {
   box.style.width = '60%'; box.style.height = '45%';
 };
 
-document.getElementById('cropOkBtn').onclick = () => {
+document.getElementById('cropOkBtn').onclick = async () => {
+  // KRITIEK: knip het canvas TERWIJL de modal nog zichtbaar is
+  // (anders is clientWidth 0 en wordt het beeld leeg)
+  const img = document.getElementById('cropImg');
+  if (!img.complete || !img.naturalWidth) {
+    await new Promise(r => { img.onload = r; img.onerror = r; });
+  }
+  const box = document.getElementById('cropBox');
+  const wrap = document.getElementById('cropWrap');
+  // offset* geeft altijd pixels, ook bij procentuele posities
+  const scale = img.naturalWidth / wrap.clientWidth;
+  const sx = box.offsetLeft * scale;
+  const sy = box.offsetTop * scale;
+  const sw = box.offsetWidth * scale;
+  const sh = box.offsetHeight * scale;
+  if (sw < 20 || sh < 20 || !img.naturalWidth) {
+    toast('Kader te klein — probeer opnieuw');
+    return;
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(sw); canvas.height = Math.round(sh);
+  canvas.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
   document.getElementById('cropModal').classList.add('hidden');
-  runOcr(currentFile, 'crop');
+  await runOcr(canvas, null);
 };
 
 // ---------- PaddleOCR engine (hoofd-engine, lazy loaded + gecached) ----------
@@ -502,32 +523,12 @@ function buildTar(files) {
   return out;
 }
 
-async function runOcr(file, mode) {
-  if (!file) return;
+async function runOcr(source, mode) {
+  if (!source) return;
   ocrBtn.disabled = true;
   const origLabel = ocrBtn.textContent;
   try {
     ocrBtn.textContent = '⏳ Beeld verwerken…';
-    let source = file;
-    if (mode === 'crop') {
-      const img = document.getElementById('cropImg');
-      // wacht tot de foto geladen is (anders is naturalWidth 0)
-      if (!img.complete || !img.naturalWidth) {
-        await new Promise(r => { img.onload = r; img.onerror = r; });
-      }
-      const box = document.getElementById('cropBox');
-      const wrap = document.getElementById('cropWrap');
-      const scale = img.naturalWidth / wrap.clientWidth;
-      const sx = parseFloat(box.style.left) * scale;
-      const sy = parseFloat(box.style.top) * scale;
-      const sw = parseFloat(box.style.width) * scale;
-      const sh = parseFloat(box.style.height) * scale;
-      if (sw < 20 || sh < 20) { toast('Kader te klein — probeer opnieuw'); ocrBtn.disabled = false; ocrBtn.textContent = origLabel; return; }
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.round(sw); canvas.height = Math.round(sh);
-      canvas.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
-      source = canvas;
-    }
     const processed = await preprocessImage(source);
     let result;
     // Hoofd-engine: PaddleOCR (PP-OCRv6 tiny) — snel, goed met gedrukte tekst
