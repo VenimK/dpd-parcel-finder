@@ -82,6 +82,7 @@
       <input id="addrInput" type="text" placeholder="e.g. Hoofdstraat 12, 1234 AB Dorp" autocomplete="off">
       <button class="btn btn-ghost" id="ocrBtn">📷 Foto van label → herken naam & adres</button>
       <input type="file" id="ocrInput" accept="image/*" capture="environment" class="hidden">
+      <p class="hint">Tip: houd je telefoon ±20–30 cm boven het label, recht van boven, goede verlichting. Laat het adresblok het grootste deel van de foto vullen — hoe groter de tekst, hoe beter de herkenning.</p>
       <div id="ocrBox"></div>
       <label>Shelf / location</label>
       <select id="locSelect"></select>
@@ -315,15 +316,17 @@ ocrInput.onchange = async (e) => {
   ocrBtn.disabled = true;
   const origLabel = ocrBtn.textContent;
   try {
-    const { data } = await Tesseract.recognize(file, 'nld+eng', {
+    ocrBtn.textContent = '⏳ Beeld verwerken…';
+    const canvas = await preprocessImage(file);
+    const { data } = await Tesseract.recognize(canvas, 'nld+eng', {
       logger: m => {
         if (m.status === 'recognizing text')
-          ocrBtn.textContent = '⏳ Recognizing… ' + Math.round(m.progress * 100) + '%';
+          ocrBtn.textContent = '⏳ Herkennen… ' + Math.round(m.progress * 100) + '%';
         else
           ocrBtn.textContent = '⏳ ' + m.status + '…';
       }
     });
-    showOcrLines(data.text);
+    showOcrLines(data);
   } catch (err) {
     toast('OCR error: ' + err);
   }
@@ -331,10 +334,42 @@ ocrInput.onchange = async (e) => {
   ocrBtn.textContent = origLabel;
 };
 
-function showOcrLines(text) {
-  const lines = text.split('\n').map(l => l.trim()).filter(l => l.length > 2);
+// Opschonen voor OCR: 2x opschalen + grijs + contrast verhoging.
+// Thermische labels met kleine tekst worden hierdoor veel beter herkend.
+async function preprocessImage(file) {
+  const bmp = await createImageBitmap(file);
+  let scale = 2;
+  if (bmp.width * 2 > 2400) scale = 2400 / bmp.width;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bmp.width * scale);
+  canvas.height = Math.round(bmp.height * scale);
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    const c = Math.max(0, Math.min(255, (g - 128) * 1.4 + 128));
+    d[i] = d[i + 1] = d[i + 2] = c;
+  }
+  ctx.putImageData(img, 0, 0);
+  return canvas;
+}
+
+function showOcrLines(data) {
+  const words = data.words || [];
+  const avgConf = words.length ? words.reduce((s, w) => s + w.confidence, 0) / words.length : 0;
+  // alleen regels die op echte tekst lijken (genoeg letters) — symboolrommel eruit filteren
+  const lines = data.text.split('\n').map(l => l.trim()).filter(l => {
+    if (l.length <= 2) return false;
+    const letters = (l.match(/[A-Za-zÀ-ÿ]/g) || []).length;
+    return letters / l.length > 0.55;
+  });
   const box = document.getElementById('ocrBox');
-  if (!lines.length) { toast('Geen tekst gevonden — probeer een scherpere foto'); box.innerHTML = ''; return; }
+  if (!lines.length) { toast('Geen leesbare tekst — foto te onscherp? Typ de naam handmatig in'); box.innerHTML = ''; return; }
+  if (avgConf < 50) toast('⚠ OCR onzeker (' + Math.round(avgConf) + '%) — controleer de regels goed');
 
   // NL/BE label layouts:
   //   NL: naam / straat+huisnr / "1234 AB Woonplaats"
