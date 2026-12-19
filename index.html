@@ -166,7 +166,12 @@
 
 <div id="findModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:200;display:flex;flex-direction:column;padding:12px">
   <p style="color:#fff;font-size:14px;margin-bottom:8px">Scan de QR-code van de klant (uit DPD-app of mail). Ik zoek het pakket direct voor je.</p>
+  <video id="findVideo" playsinline muted class="hidden" style="width:100%;border-radius:12px"></video>
   <div id="findReader" style="width:100%;border-radius:12px;overflow:hidden"></div>
+  <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
+    <button class="btn btn-ghost hidden" id="findTorchBtn" style="margin-top:0;width:auto;padding:8px 12px">🔦 UIT</button>
+    <span id="findEngine" style="color:#aaa;font-size:11px;margin-left:auto"></span>
+  </div>
   <button class="btn btn-ghost" id="findCloseBtn" style="margin-top:10px">Sluiten</button>
 </div>
 
@@ -905,25 +910,124 @@ let findScanner = null;
 
 document.getElementById('scanFindBtn').onclick = async () => {
   document.getElementById('findModal').classList.remove('hidden');
+  // native BarcodeDetector eerst (zelfde hybride aanpak als hoof scanner)
+  if ('BarcodeDetector' in window && !findNativeStream) {
+    try {
+      const supported = await BarcodeDetector.getSupportedFormats();
+      const formats = ['qr_code', 'code_128', 'data_matrix'].filter(f => supported.includes(f));
+      if (formats.length) {
+        findNativeDetector = new BarcodeDetector({ formats });
+        const ok = await startFindNative();
+        if (ok) return;
+      }
+    } catch (e) { console.warn('find native failed:', e); }
+  }
   try {
     findScanner = new Html5Qrcode('findReader');
     await findScanner.start(
       { facingMode: 'environment' },
-      { fps: 10, qrbox: { width: 260, height: 260 }, formatsToSupport: [
+      { fps: 15, qrbox: { width: 280, height: 280 }, formatsToSupport: [
         Html5QrcodeSupportedFormats.QR_CODE,
         Html5QrcodeSupportedFormats.CODE_128,
         Html5QrcodeSupportedFormats.DATA_MATRIX
       ]},
       onFindScan
     );
+    document.getElementById('findEngine').textContent = 'JS scanner';
   } catch (e) {
     toast('Camera fout: ' + ((e && e.name) || e));
   }
 };
 
+// native pickup scanner
+let findNativeStream = null, findNativeDetector = null, findNativeTrack = null;
+
+async function startFindNative() {
+  try {
+    findNativeStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }
+    });
+  } catch (e) {
+    toast(cameraErrorMsg(String((e && e.name) || e)));
+    return false;
+  }
+  const video = document.getElementById('findVideo');
+  video.srcObject = findNativeStream;
+  video.classList.remove('hidden');
+  document.getElementById('findReader').classList.add('hidden');
+  try {
+    await video.play();
+    if (!video.videoWidth) {
+      await new Promise(r => { video.onloadedmetadata = r; setTimeout(r, 2000); });
+    }
+  } catch (e) {
+    stopFindNative();
+    return false;
+  }
+  document.getElementById('findEngine').textContent = '⚡ Native scanner';
+  try {
+    findNativeTrack = findNativeStream.getVideoTracks()[0];
+    const caps = findNativeTrack.getCapabilities ? findNativeTrack.getCapabilities() : {};
+    const torchBtn = document.getElementById('findTorchBtn');
+    torchBtn.classList.toggle('hidden', !caps.torch);
+  } catch (e) {}
+  findFailCount = 0;
+  findScanLoop();
+  return true;
+}
+
+let findFailCount = 0;
+
+async function findScanLoop() {
+  if (!findNativeStream || !findNativeDetector) return;
+  const video = document.getElementById('findVideo');
+  try {
+    const codes = await findNativeDetector.detect(video);
+    if (codes.length) {
+      onFindScan(codes[0].rawValue);
+      return;
+    }
+    findFailCount = 0;
+  } catch (e) {
+    findFailCount++;
+    if (findFailCount > 40) {
+      stopFindNative();
+      document.getElementById('scanFindBtn').click(); // fallback naar JS
+      return;
+    }
+  }
+  setTimeout(findScanLoop, 50);
+}
+
+function stopFindNative() {
+  if (findNativeStream) {
+    findNativeStream.getTracks().forEach(t => t.stop());
+    findNativeStream = null;
+  }
+  findNativeTrack = null;
+  const video = document.getElementById('findVideo');
+  if (video) { video.srcObject = null; video.classList.add('hidden'); }
+  document.getElementById('findReader').classList.remove('hidden');
+}
+
+document.getElementById('findTorchBtn').onclick = async () => {
+  try {
+    torchOn = !torchOn;
+    if (findNativeTrack) {
+      await findNativeTrack.applyConstraints({ advanced: [{ torch: torchOn }] });
+    } else if (findScanner) {
+      await findScanner.applyVideoConstraints({ advanced: [{ torch: torchOn }] });
+    }
+    document.getElementById('findTorchBtn').textContent = torchOn ? '🔦 AAN' : '🔦 UIT';
+  } catch (e) { torchOn = !torchOn; }
+};
+
 document.getElementById('findCloseBtn').onclick = stopFindScanner;
 
 function stopFindScanner() {
+  if (findNativeStream) {
+    stopFindNative();
+  }
   if (findScanner) {
     findScanner.stop().then(() => findScanner.clear()).catch(() => {});
     findScanner = null;
