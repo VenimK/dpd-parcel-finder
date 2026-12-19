@@ -102,7 +102,7 @@ window.__zxingRead = readBarcodes;
       <input id="addrInput" type="text" placeholder="e.g. Hoofdstraat 12, 1234 AB Dorp" autocomplete="off">
       <button class="btn btn-ghost" id="ocrBtn">📷 Foto van label → herken naam & adres</button>
       <input type="file" id="ocrInput" accept="image/*" capture="environment" class="hidden">
-      <p class="hint">Tip: houd je telefoon ±20–30 cm boven het label, recht van boven, goede verlichting. Laat het adresblok het grootste deel van de foto vullen — hoe groter de tekst, hoe beter de herkenning.</p>
+      <p class="hint">Tip: na het scannen kun je één tik op de knop hierboven voor naam + adres — de app gebruikt het beeld van de scanner. Werk je zonder scan? Maak dan een foto: houd je telefoon ±20–30 cm boven het label, recht van boven, goede verlichting.</p>
       <div id="cropModal" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:200;display:flex;flex-direction:column;padding:12px">
         <p style="color:#fff;font-size:14px;margin-bottom:8px">Trek een kader rond het <strong>adresblok</strong> (naam + straat + postcode). DPD-print: adresblok zit linksonboven op het label.</p>
         <div id="cropWrap"><img id="cropImg" alt=""><div id="cropBox"><div id="cropHandle"></div></div></div>
@@ -475,7 +475,22 @@ function onScan(code) {
   beep();
   const st = document.getElementById('scanStatus');
   if (st) st.textContent = '✓ Gescand: ' + code;
+  captureScanFrame(); // vang het label-beeld op voor OCR
   showAssign(code);
+}
+
+// vang een frame van de camera op zodat de gebruiker geen aparte foto hoeft te maken
+let scanFrameDataUrl = null;
+function captureScanFrame() {
+  const video = document.getElementById('scanVideo');
+  if (!video || !video.videoWidth) { scanFrameDataUrl = null; return; }
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext('2d').drawImage(video, 0, 0);
+    scanFrameDataUrl = canvas.toDataURL('image/jpeg', 0.9);
+  } catch (e) { scanFrameDataUrl = null; }
 }
 
 function beep() {
@@ -500,6 +515,13 @@ function showAssign(code) {
   document.getElementById('nameInput').value = '';
   document.getElementById('addrInput').value = '';
   document.getElementById('ocrBox').innerHTML = '';
+  // pas OCR-knop aan: frame gevangen? dan één tik genoeg
+  const ob = document.getElementById('ocrBtn');
+  if (scanFrameDataUrl) {
+    ob.textContent = '📷 Herken naam & adres van dit label';
+  } else {
+    ob.textContent = '📷 Foto van label → herken naam & adres';
+  }
   document.getElementById('newLocInput').classList.add('hidden');
   fillLocSelect();
   // duplicate check
@@ -548,7 +570,41 @@ document.getElementById('cancelBtn').onclick = resetAssign;
 // ---------- OCR: recipient name from label photo ----------
 const ocrInput = document.getElementById('ocrInput');
 const ocrBtn = document.getElementById('ocrBtn');
-ocrBtn.onclick = () => ocrInput.click();
+
+// Als we een frame hebben gevangen tijdens het scannen, gebruik dat
+// anders vraagt de gebruiker een foto te maken
+ocrBtn.onclick = () => {
+  if (scanFrameDataUrl) {
+    // Gebruik het gevangen frame — auto-crop naar adresblok (linksonboven)
+    autoCropAndOcr(scanFrameDataUrl);
+  } else {
+    // Geen frame gevangen — vraag een foto
+    ocrInput.click();
+  }
+};
+
+// Auto-crop: DPD adresblok zit linksonboven, crop ~60% breed, ~55% hoog
+async function autoCropAndOcr(dataUrl) {
+  ocrBtn.disabled = true;
+  ocrBtn.textContent = '⏳ Adresblok herkennen…';
+  try {
+    const img = await loadImgEl(dataUrl);
+    const canvas = document.createElement('canvas');
+    // DPD adresblok: linksonboven, ~60% breed, ~55% hoog
+    const cw = Math.round(img.naturalWidth * 0.6);
+    const ch = Math.round(img.naturalHeight * 0.55);
+    canvas.width = cw;
+    canvas.height = ch;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, cw, ch, 0, 0, cw, ch);
+    await runOcr(canvas, 'auto');
+  } catch (e) {
+    toast('Auto-crop mislukt: ' + e.message);
+    ocrInput.click(); // fallback naar handmatige foto
+  }
+  ocrBtn.disabled = false;
+  ocrBtn.textContent = '📷 Foto van label → herken naam & adres';
+}
 
 ocrInput.onchange = async (e) => {
   const file = e.target.files[0];
