@@ -229,8 +229,8 @@ async function startScanner() {
       const formats = NATIVE_FORMATS.filter(f => supported.includes(f));
       if (formats.length) {
         nativeDetector = new BarcodeDetector({ formats });
-        await startNativeScanner();
-        return;
+        const ok = await startNativeScanner();
+        if (ok) return;
       }
     } catch (e) { console.warn('native BarcodeDetector failed, fallback:', e); }
   }
@@ -238,24 +238,53 @@ async function startScanner() {
 }
 
 async function startNativeScanner() {
+  let stream;
   try {
-    nativeStream = await navigator.mediaDevices.getUserMedia({
+    stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }
     });
   } catch (e) {
-    const s = String((e && e.name) || e);
-    toast(cameraErrorMsg(s));
-    return;
+    toast(cameraErrorMsg(String((e && e.name) || e)));
+    return false; // terugvallen op JS scanner
   }
+  nativeStream = stream;
   const video = document.getElementById('scanVideo');
-  video.srcObject = nativeStream;
+  video.srcObject = stream;
   video.classList.remove('hidden');
   document.getElementById('reader').classList.add('hidden');
+  // KRITIEK: expliciet afspelen + wachten tot metadata klaar is
+  try {
+    await video.play();
+    if (!video.videoWidth) {
+      await new Promise(r => { video.onloadedmetadata = r; setTimeout(r, 2000); });
+    }
+  } catch (e) {
+    console.warn('video play failed:', e);
+    stopNativeScanner();
+    return false;
+  }
   scanning = true;
   scanBtn.textContent = '⏹ Stop Scanner';
-  document.getElementById('scanEngine').textContent = '⚡ Native scanner (snem)';
+  document.getElementById('scanEngine').textContent = '⚡ Native scanner';
   setupTorchAndZoomNative();
+  nativeFailCount = 0;
   scanLoop();
+  return true;
+}
+
+let nativeFailCount = 0;
+
+function stopNativeScanner() {
+  scanning = false;
+  if (nativeStream) {
+    nativeStream.getTracks().forEach(t => t.stop());
+    nativeStream = null;
+  }
+  nativeTrack = null;
+  const video = document.getElementById('scanVideo');
+  if (video) { video.srcObject = null; video.classList.add('hidden'); }
+  document.getElementById('reader').classList.remove('hidden');
+  scanBtn.textContent = '▶ Start Camera Scanner';
 }
 
 async function scanLoop() {
@@ -267,7 +296,17 @@ async function scanLoop() {
       onScan(codes[0].rawValue);
       return;
     }
-  } catch (e) { /* frame niet klaar — volgende beurt */ }
+    nativeFailCount = 0;
+  } catch (e) {
+    // detect() faalt herhaaldelijk → native mode werkt niet, val terug
+    nativeFailCount++;
+    if (nativeFailCount > 40) {
+      console.warn('native detect keeps failing, fallback to JS scanner');
+      stopNativeScanner();
+      startJsScanner();
+      return;
+    }
+  }
   // ~20 checks per sec: snel genoeg, battery-vriendelijk
   setTimeout(() => { scanLoop(); }, 50);
 }
@@ -398,15 +437,7 @@ document.getElementById('torchBtn').onclick = async () => {
 function stopScanner() {
   // native mode
   if (nativeStream) {
-    scanning = false;
-    if (nativeLoopId) cancelAnimationFrame(nativeLoopId);
-    nativeStream.getTracks().forEach(t => t.stop());
-    nativeStream = null;
-    nativeTrack = null;
-    const video = document.getElementById('scanVideo');
-    if (video) { video.srcObject = null; video.classList.add('hidden'); }
-    document.getElementById('reader').classList.remove('hidden');
-    scanBtn.textContent = '▶ Start Camera Scanner';
+    stopNativeScanner();
     return;
   }
   // js mode
