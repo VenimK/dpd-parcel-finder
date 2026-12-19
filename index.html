@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#003399">
-<title>Parcel Finder</title>
+<title>Pakketzoeker</title>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <script type="module">
@@ -67,7 +67,7 @@ window.__zxingRead = readBarcodes;
 <body>
 <header>
   <span style="font-size:22px">📦</span>
-  <h1>Parcel Finder</h1>
+  <h1>Pakketzoeker</h1>
   <span class="badge" id="countBadge">0</span>
   <span id="ver" style="margin-left:auto;font-size:11px;opacity:.7">v9</span>
 </header>
@@ -86,19 +86,19 @@ window.__zxingRead = readBarcodes;
           <input type="range" id="zoomSlider" style="margin-top:0;flex:1">
         </div>
       </div>
-      <button class="btn btn-primary" id="scanBtn">▶ Start Camera Scanner</button>
+      <button class="btn btn-primary" id="scanBtn">▶ Start camera scanner</button>
       <p class="hint">Pakket ±15–25 cm van de camera, barcode horizontaal in beeld. Bij reflecting label: iets kantelen of fakkel aan. Werk niet te snel — houd het pakket stil tot het piept.</p>
       <p class="hint" id="scanStatus" style="color:var(--blue);font-weight:600"></p>
     </div>
     <div class="card hidden" id="assignCard">
-      <h2>✅ Scanned</h2>
-      <label>Tracking number (edit if the scan looks wrong)</label>
+      <h2>✅ Gescand</h2>
+      <label>Trackingnummer (bewerk als de scan fout lijkt)</label>
       <input id="codeInput" type="text" autocomplete="off" spellcheck="false" autocapitalize="off" style="font-family:monospace">
       <p class="hint" id="scanHint"></p>
       <div class="dup-warn hidden" id="dupWarn"></div>
-      <label>Recipient name (optional)</label>
+      <label>Naam ontvanger (optioneel)</label>
       <input id="nameInput" type="text" placeholder="e.g. Müller" autocomplete="off">
-      <label>Address (optional)</label>
+      <label>Adres (optioneel)</label>
       <input id="addrInput" type="text" placeholder="e.g. Hoofdstraat 12, 1234 AB Dorp" autocomplete="off">
       <button class="btn btn-ghost" id="ocrBtn">📷 Foto van label → herken naam & adres</button>
       <input type="file" id="ocrInput" accept="image/*" capture="environment" class="hidden">
@@ -113,16 +113,16 @@ window.__zxingRead = readBarcodes;
         </div>
       </div>
       <div id="ocrBox"></div>
-      <label>Shelf / location</label>
+      <label>Plank / locatie</label>
       <select id="locSelect"></select>
       <input id="newLocInput" type="text" class="hidden" placeholder="e.g. C2" autocomplete="off">
-      <button class="btn btn-yellow" id="saveBtn">💾 Save to storage</button>
-      <button class="btn btn-ghost" id="cancelBtn">Cancel</button>
+      <button class="btn btn-yellow" id="saveBtn">💾 Opslaan</button>
+      <button class="btn btn-ghost" id="cancelBtn">Annuleren</button>
     </div>
     <div class="card">
-      <h2>⌨ Manual entry</h2>
-      <input id="manualCode" type="text" inputmode="numeric" placeholder="Tracking number (last digits ok)" autocomplete="off">
-      <button class="btn btn-ghost" id="manualBtn">Add manually</button>
+      <h2>⌨ Handmatig</h2>
+      <input id="manualCode" type="text" inputmode="numeric" placeholder="Trackingnummer (laatste cijfers ok)" autocomplete="off">
+      <button class="btn btn-ghost" id="manualBtn">Handmatig toevoegen</button>
     </div>
   </section>
 
@@ -134,10 +134,10 @@ window.__zxingRead = readBarcodes;
     </div>
     <div class="card">
       <div class="search-row">
-        <input id="searchInput" type="text" placeholder="Tracking number, name or shelf…" autocomplete="off">
+        <input id="searchInput" type="text" placeholder="Trackingnummer, naam of plank…" autocomplete="off">
         <button class="btn btn-primary" id="searchBtn">🔍</button>
       </div>
-      <p class="hint">Tip: typing just the last 4 digits of a tracking number is enough.</p>
+      <p class="hint">Tip: de laatste 4 cijfers van een trackingnummer zijn genoeg.</p>
     </div>
     <button class="btn btn-primary" id="scanFindBtn">📷 Scan QR van klant</button>
     <div id="foundCard" class="card hidden"></div>
@@ -147,24 +147,24 @@ window.__zxingRead = readBarcodes;
   <!-- ============ SETTINGS TAB ============ -->
   <section id="tab-settings" class="hidden">
     <div class="card">
-      <h2>🗄 Shelves / locations</h2>
+      <h2>🗄 Planken / locaties</h2>
       <div id="locList"></div>
-      <input id="newLocName" type="text" placeholder="Add location, e.g. Shelf A" autocomplete="off">
-      <button class="btn btn-ghost" id="addLocBtn">＋ Add location</button>
+      <input id="newLocName" type="text" placeholder="Locatie toevoegen, bijv. Plank A" autocomplete="off">
+      <button class="btn btn-ghost" id="addLocBtn">＋ Locatie toevoegen</button>
     </div>
     <div class="card">
       <h2>💾 Backup</h2>
-      <button class="btn btn-ghost" id="exportBtn">⬇ Export data (JSON)</button>
-      <button class="btn btn-danger" id="clearDoneBtn">🧹 Remove picked-up parcels</button>
-      <p class="hint">Data is stored only on this phone. Export regularly as backup.</p>
+      <button class="btn btn-ghost" id="exportBtn">⬇ Exporteer data (JSON)</button>
+      <button class="btn btn-danger" id="clearDoneBtn">🧹 Verwijder opgehaalde pakketten</button>
+      <p class="hint">Data wordt alleen lokaal opgeslagen op deze telefoon. Exporteer regelmatig als backup.</p>
     </div>
   </section>
 </main>
 
 <nav class="tabs">
   <button data-tab="scan" class="active"><span class="ico">📷</span>Scan</button>
-  <button data-tab="find"><span class="ico">🔍</span>Find</button>
-  <button data-tab="settings"><span class="ico">⚙️</span>Settings</button>
+  <button data-tab="find"><span class="ico">🔍</span>Zoek</button>
+  <button data-tab="settings"><span class="ico">⚙️</span>Instellingen</button>
 </nav>
 
 <div class="toast" id="toast"></div>
@@ -294,7 +294,7 @@ function stopNativeScanner() {
   const video = document.getElementById('scanVideo');
   if (video) { video.srcObject = null; video.classList.add('hidden'); }
   document.getElementById('reader').classList.remove('hidden');
-  scanBtn.textContent = '▶ Start Camera Scanner';
+  scanBtn.textContent = '▶ Start camera scanner';
 }
 
 async function scanLoop() {
@@ -322,11 +322,11 @@ async function scanLoop() {
 }
 
 function cameraErrorMsg(s) {
-  let msg = 'Camera error: ' + s;
-  if (/NotAllowed|Permission|Referrer/i.test(s)) msg = '🔒 Camera blocked — allow camera permission for this site (tap the lock/info icon in the address bar → Permissions → Camera → Allow)';
-  else if (/NotFound|Devices/i.test(s)) msg = '📷 No camera found on this device';
-  else if (/NotReadable|TrackStart|busy/i.test(s)) msg = '📷 Camera is busy — close other apps using the camera (e.g. flashlight, another camera app)';
-  else if (/Secure/i.test(s)) msg = '⚠ Page is not secure (http) — camera only works on https';
+  let msg = 'Camera fout: ' + s;
+  if (/NotAllowed|Permission|Referrer/i.test(s)) msg = '🔒 Camera geblokkeerd — sta cameratoegang toe voor deze site (tik op het slot/info-icoon in de adresbalk → Machtigingen → Camera → Toestaan)';
+  else if (/NotFound|Devices/i.test(s)) msg = '📷 Geen camera gevonden op dit apparaat';
+  else if (/NotReadable|TrackStart|busy/i.test(s)) msg = '📷 Camera is bezet — sluit andere apps die de camera gebruiken (bijv. zaklamp, een andere camera-app)';
+  else if (/Secure/i.test(s)) msg = '⚠ Pagina is niet beveiligd (http) — camera werkt alleen op https';
   return msg;
 }
 
@@ -455,7 +455,7 @@ function stopScanner() {
     scanner.stop().then(() => scanner.clear()).catch(()=>{});
   }
   scanning = false;
-  scanBtn.textContent = '▶ Start Camera Scanner';
+  scanBtn.textContent = '▶ Start camera scanner';
 }
 
 let lastCode = '', lastTime = 0;
@@ -564,17 +564,17 @@ function fillLocSelect() {
   store.locations.forEach(l => {
     const o = document.createElement('option'); o.value = l; o.textContent = l; sel.appendChild(o);
   });
-  const o = document.createElement('option'); o.value = '__new'; o.textContent = '＋ New location…'; sel.appendChild(o);
+  const o = document.createElement('option'); o.value = '__new'; o.textContent = '＋ Nieuwe locatie…'; sel.appendChild(o);
   sel.onchange = () => document.getElementById('newLocInput').classList.toggle('hidden', sel.value !== '__new');
 }
 
 document.getElementById('saveBtn').onclick = () => {
   const code = cleanCode(document.getElementById('codeInput').value);
-  if (!code) { toast('Tracking number is empty'); return; }
+  if (!code) { toast('Trackingnummer is leeg'); return; }
   let loc = document.getElementById('locSelect').value;
   if (loc === '__new') {
     loc = document.getElementById('newLocInput').value.trim();
-    if (!loc) { toast('Enter a location name'); return; }
+    if (!loc) { toast('Vul een locatienaam in'); return; }
     if (!store.locations.includes(loc)) { store.locations = [...store.locations, loc]; }
   }
   const pkgs = store.packages;
@@ -585,7 +585,7 @@ document.getElementById('saveBtn').onclick = () => {
     loc, ts: Date.now(), done: false
   });
   store.packages = pkgs;
-  toast('Saved to ' + loc + ' ✓');
+  toast('Opgeslagen bij ' + loc + ' ✓');
   resetAssign();
 };
 
@@ -1026,7 +1026,7 @@ function resetAssign() {
 // ---------- manual ----------
 document.getElementById('manualBtn').onclick = () => {
   const code = document.getElementById('manualCode').value.trim();
-  if (!code) { toast('Enter a tracking number'); return; }
+  if (!code) { toast('Vul een trackingnummer in'); return; }
   document.getElementById('manualCode').value = '';
   showAssign(code);
 };
@@ -1283,7 +1283,7 @@ function showFound(p, rawCode) {
       <button class="btn btn-ghost" onclick="document.getElementById('foundCard').classList.add('hidden')">Sluiten</button>`;
     return;
   }
-  card.innerHTML = `<h2>✅ Gefound: ${esc(p.code)}</h2>
+  card.innerHTML = `<h2>✅ Gevonden: ${esc(p.code)}</h2>
     <div class="pkg" style="margin-top:8px">
       <div>
         <div class="loc" style="font-size:20px">📍 ${esc(p.loc)}</div>
@@ -1316,7 +1316,7 @@ function renderResults() {
   document.getElementById('statIn').textContent = store.packages.filter(p=>!p.done).length;
   document.getElementById('statOut').textContent = store.packages.filter(p=>p.done).length;
   if (!pkgs.length) {
-    box.innerHTML = '<div class="empty">No parcels found' + (q ? ' for "'+q+'"' : '') + '</div>';
+    box.innerHTML = '<div class="empty">Geen pakketten gevonden' + (q ? ' voor "'+q+'"' : '') + '</div>';
     return;
   }
   // group by location
@@ -1329,7 +1329,7 @@ function renderResults() {
         <div class="pkg ${p.done?'done':''}">
           <div>
             <div class="track">${esc(p.code)}</div>
-            <div class="meta">${p.name ? esc(p.name)+' · ' : ''}${p.addr ? esc(p.addr)+' · ' : ''}${new Date(p.ts).toLocaleDateString()} ${new Date(p.ts).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}${p.done?' · ✓ picked up':''}</div>
+            <div class="meta">${p.name ? esc(p.name)+' · ' : ''}${p.addr ? esc(p.addr)+' · ' : ''}${new Date(p.ts).toLocaleDateString()} ${new Date(p.ts).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}${p.done?' · ✓ opgehaald':''}</div>
           </div>
           <div class="pkg-actions">
             <button class="icon-btn ${p.done?'':'green'}" onclick="toggleDone('${p.ts}')">${p.done?'↩':'✓'}</button>
@@ -1342,7 +1342,7 @@ function renderResults() {
 function toggleDone(ts) {
   const pkgs = store.packages;
   const p = pkgs.find(x => String(x.ts) === ts);
-  if (p) { p.done = !p.done; store.packages = pkgs; renderResults(); toast(p.done ? 'Marked as picked up' : 'Back in storage'); }
+  if (p) { p.done = !p.done; store.packages = pkgs; renderResults(); toast(p.done ? 'Gemarkeerd als opgehaald' : 'Terug in huis'); }
 }
 
 function movePkg(ts) {
@@ -1353,7 +1353,7 @@ function movePkg(ts) {
   const i = locs.indexOf(p.loc);
   const next = locs[(i + 1) % locs.length];
   p.loc = next; store.packages = pkgs; renderResults();
-  toast('Moved to ' + next);
+  toast('Verplaatst naar ' + next);
 }
 
 // ---------- settings ----------
@@ -1361,9 +1361,9 @@ function renderLocations() {
   const box = document.getElementById('locList');
   box.innerHTML = store.locations.map(l => {
     const n = store.packages.filter(p => p.loc === l && !p.done).length;
-    return `<div class="pkg" style="margin-bottom:6px"><div><strong>${esc(l)}</strong> <span class="meta">(${n} inside)</span></div>
+    return `<div class="pkg" style="margin-bottom:6px"><div><strong>${esc(l)}</strong> <span class="meta">(${n} in huis)</span></div>
       <button class="icon-btn" onclick="removeLoc('${esc(l)}')">🗑</button></div>`;
-  }).join('') || '<div class="empty">No locations yet</div>';
+  }).join('') || '<div class="empty">Nog geen locaties</div>';
 }
 
 document.getElementById('addLocBtn').onclick = () => {
@@ -1371,20 +1371,20 @@ document.getElementById('addLocBtn').onclick = () => {
   if (!v) return;
   if (!store.locations.includes(v)) { store.locations = [...store.locations, v]; }
   document.getElementById('newLocName').value = '';
-  renderLocations(); toast('Location added');
+  renderLocations(); toast('Locatie toegevoegd');
 };
 
 function removeLoc(l) {
   const inside = store.packages.filter(p => p.loc === l && !p.done).length;
-  if (inside && !confirm(`${inside} parcel(s) still inside ${l}. Remove location anyway?`)) return;
+  if (inside && !confirm(`${inside} pakket(ten) liggen nog in ${l}. Locatie toch verwijderen?`)) return;
   store.locations = store.locations.filter(x => x !== l);
   renderLocations();
 }
 
 document.getElementById('clearDoneBtn').onclick = () => {
-  if (!confirm('Remove all picked-up parcels from the list?')) return;
+  if (!confirm('Alle opgehaalde pakketten uit de lijst verwijderen?')) return;
   store.packages = store.packages.filter(p => !p.done);
-  updateBadge(); toast('List cleaned');
+  updateBadge(); toast('Lijst opgeschoond');
 };
 
 document.getElementById('exportBtn').onclick = () => {
