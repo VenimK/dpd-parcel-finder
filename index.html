@@ -477,6 +477,10 @@ function onScan(code) {
   if (st) st.textContent = '✓ Gescand: ' + code;
   captureScanFrame(); // vang het label-beeld op voor OCR
   showAssign(code);
+  // volledig automatisch: start direct OCR op het gevangen frame
+  if (scanFrameDataUrl) {
+    setTimeout(() => autoOcrFromFrame(), 400);
+  }
 }
 
 // vang een frame van de camera op zodat de gebruiker geen aparte foto hoeft te maken
@@ -604,6 +608,29 @@ async function autoCropAndOcr(dataUrl) {
   }
   ocrBtn.disabled = false;
   ocrBtn.textContent = '📷 Foto van label → herken naam & adres';
+}
+
+// Volledig automatisch: start OCR direct op het gevangen scan-frame
+let autoOcrRunning = false;
+async function autoOcrFromFrame() {
+  if (autoOcrRunning || !scanFrameDataUrl) return;
+  autoOcrRunning = true;
+  const st = document.getElementById('scanStatus');
+  if (st) st.textContent = '⏳ Naam & adres herkennen…';
+  try {
+    const img = await loadImgEl(scanFrameDataUrl);
+    const canvas = document.createElement('canvas');
+    const cw = Math.round(img.naturalWidth * 0.6);
+    const ch = Math.round(img.naturalHeight * 0.55);
+    canvas.width = cw;
+    canvas.height = ch;
+    canvas.getContext('2d').drawImage(img, 0, 0, cw, ch, 0, 0, cw, ch);
+    await runOcr(canvas, 'auto');
+    if (st) st.textContent = '✓ Gescand';
+  } catch (e) {
+    if (st) st.textContent = '⚠ Adresherkenning mislukt — vul handmatig in';
+  }
+  autoOcrRunning = false;
 }
 
 ocrInput.onchange = async (e) => {
@@ -839,7 +866,7 @@ async function runOcr(source, mode) {
       });
       result = data;
     }
-    showOcrLines(result);
+    showOcrLines(result, mode === 'auto');
   } catch (err) {
     toast('OCR fout: ' + (err && err.message ? err.message : err));
   }
@@ -889,7 +916,7 @@ async function preprocessImage(source) {
   return canvas;
 }
 
-function showOcrLines(data) {
+function showOcrLines(data, autoMode) {
   const words = data.words || [];
   const avgConf = words.length ? words.reduce((s, w) => s + w.confidence, 0) / words.length : 0;
   // alleen regels die op echte tekst lijken (genoeg letters) — symboolrommel eruit filteren
@@ -921,6 +948,24 @@ function showOcrLines(data) {
     // fallback: name may be directly above postcode (geen straatregel herkend)
     if (nameIdx < 0 && !/\d{4,}/.test(lines[pcIdx - 1]) && /[A-Za-z]{2,}/.test(lines[pcIdx - 1])) {
       nameIdx = pcIdx - 1;
+    }
+  }
+
+  // Volledig automatisch: vul naam + adres direct in
+  if (autoMode) {
+    if (nameIdx >= 0) {
+      document.getElementById('nameInput').value = lines[nameIdx];
+    }
+    const addrParts = [];
+    if (streetIdx >= 0) addrParts.push(lines[streetIdx]);
+    if (pcIdx >= 0) addrParts.push(lines[pcIdx]);
+    if (addrParts.length) {
+      document.getElementById('addrInput').value = addrParts.join(', ');
+    }
+    if (nameIdx >= 0 || addrParts.length) {
+      toast('✓ Naam & adres automatisch ingevuld');
+      box.innerHTML = '<p class="hint" style="margin-top:10px">✓ Automatisch ingevuld — controleer hieronder</p>';
+      return;
     }
   }
 
