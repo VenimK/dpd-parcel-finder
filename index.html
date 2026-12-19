@@ -466,8 +466,28 @@ function cleanCode(raw) {
   s = s.replace(/^(\]\w{2,3}|\[\)\>|\+)/, '');
   return s;
 }
+
+// DPD Code128 = postcode/prestatie + 14-cijferig parcelnummer + service/land
+// (bijv. 0002920053051071590961010569 → parcel 05305107159096)
+// Haal het echte trackingnummer eruit zodat we niet de hele barcode opslaan
+function extractTrackingNumber(code) {
+  const digits = String(code).replace(/\D/g, '');
+  // Belgische DPD-pakketten beginnen vaak op 0530
+  const be = digits.match(/0530\d{10}/);
+  if (be) return be[0];
+  // andere DPD-patronen: 14 cijfers die niet met een postcode beginnen
+  if (/^\d{28}$/.test(digits)) {
+    // 28-cijferige DPD barcode: parcelnummer zit in het midden
+    return digits.slice(7, 21);
+  }
+  // generiek: eerste 14-cijferige reeks
+  const m = digits.match(/\d{14}/);
+  if (m) return m[0];
+  return code;
+}
 function onScan(code) {
   code = cleanCode(code);
+  code = extractTrackingNumber(code); // toon het echte trackingnummer, niet de hele barcode
   const now = Date.now();
   if (code === lastCode && now - lastTime < 3000) return; // debounce
   lastCode = code; lastTime = now;
