@@ -846,14 +846,17 @@ function showOcrLines(data) {
   if (!lines.length) { toast('Geen leesbare tekst — foto te onscherp? Typ de naam handmatig in'); box.innerHTML = ''; return; }
   if (avgConf < 50) toast('⚠ OCR onzeker (' + Math.round(avgConf) + '%) — controleer de regels goed');
 
-  // NL/BE label layouts:
+  // NL/BE/HR/SI label layouts:
   //   NL: naam / straat+huisnr / "1234 AB Woonplaats" of "5657DZ EINDHOVEN"
   //   BE: naam / straat+huisnr / "1000 Woonplaats" of "BE-3150 HAACHT"
+  //   HR: naam / straat+huisnr / "HR-10000 Zagreb"
+  //   SI: naam / straat+huisnr / "SI-1000 Ljubljana"
   const pcRe = /\b\d{4}\s?[A-Z]{2}\b/i;                     // NL postcode (met of zonder spatie)
   const bePcRe = /\b(?:BE-)?\d{4}\s+[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ' -]{2,}\b/; // BE: "1000 Brussel", "BE-3150 HAACHT"
+  const intlPcRe = /\b(?:HR|SI|AT|DE|FR|IT|ES|PL|CZ|HU)-?\d{4,5}\s+[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ' -]{2,}\b/; // HR/SI/etc: "HR-10000 Zagreb"
   const houseRe = /\d{1,5}\s*[a-zA-Z]{0,2}\b/;
 
-  const pcIdx = lines.findIndex(l => pcRe.test(l) || bePcRe.test(l));
+  const pcIdx = lines.findIndex(l => pcRe.test(l) || bePcRe.test(l) || intlPcRe.test(l));
   let streetIdx = -1, nameIdx = -1;
   if (pcIdx > 0) {
     // street = line above postcode (contains house number)
@@ -1116,6 +1119,14 @@ function onFindScan(raw) {
   // Voorbeeld: [)>RS01 GS 02 GS 5656AE GS NL GS 101 GS 05222835035000 GS...
   // Strategy: extract candidate 14-digit parcel numbers from the raw string.
   const candidates = [];
+  // 0) DPD-voorkeurspatronen: 1696..., 0522..., 0530... (parcel nummers beginnen hier)
+  const s = String(raw).replace(/[\x00-\x1f]/g, '');
+  const pref1696 = s.match(/1696\d{10}/);
+  if (pref1696) candidates.push(pref1696[0]);
+  const pref0522 = s.match(/0522\d{10}/);
+  if (pref0522) candidates.push(pref0522[0]);
+  const pref0530 = s.match(/0530\d{10}/);
+  if (pref0530) candidates.push(pref0530[0]);
   // 1) split on GS (\x1d) and US (\x1f) control chars, look for 14-digit tokens
   const tokens = String(raw).split(/[\x1d\x1f]/);
   for (const t of tokens) {
