@@ -7,6 +7,11 @@
 <title>Parcel Finder</title>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script type="module">
+// zxing-wasm: ondersteunt Aztec + MaxiCode (niet in html5-qrcode / native BarcodeDetector)
+import { readBarcodes } from 'https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.9/dist/es/reader/index.js';
+window.__zxingRead = readBarcodes;
+</script>
 <style>
   :root { --blue:#003399; --yellow:#FFD400; --bg:#f4f6fa; --card:#fff; --text:#1a1a2e; --muted:#7a7f8e; --green:#1a9e46; --red:#d33; }
   * { box-sizing:border-box; margin:0; padding:0; -webkit-tap-highlight-color:transparent; }
@@ -934,10 +939,36 @@ document.getElementById('scanFindBtn').onclick = async () => {
       onFindScan
     );
     document.getElementById('findEngine').textContent = 'JS scanner';
+    // Aztec/MaxiCode: parallel zxing-loop op het video-element van html5-qrcode
+    startZxingLoop();
   } catch (e) {
     toast('Camera fout: ' + ((e && e.name) || e));
   }
 };
+
+// zxing-loop: leest Aztec/MaxiCode frames van een actief video-element
+let zxingLoopId = null;
+function startZxingLoop() {
+  stopZxingLoop();
+  const tick = async () => {
+    const video = document.querySelector('#findReader video') || document.getElementById('findVideo');
+    if (!video || !video.videoWidth) { zxingLoopId = setTimeout(tick, 300); return; }
+    if (window.__zxingRead) {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+        canvas.getContext('2d').drawImage(video, 0, 0);
+        const zx = await window.__zxingRead(canvas, { tryHarder: true, formats: ['Aztec', 'AztecCode', 'AztecRune', 'MaxiCode'] });
+        if (zx && zx.length) { onFindScan(zx[0].text); return; }
+      } catch (e) { /* volgende beurt */ }
+    }
+    zxingLoopId = setTimeout(tick, 400);
+  };
+  tick();
+}
+function stopZxingLoop() {
+  if (zxingLoopId) { clearTimeout(zxingLoopId); zxingLoopId = null; }
+}
 
 // native pickup scanner
 let findNativeStream = null, findNativeDetector = null, findNativeTrack = null;
@@ -987,6 +1018,20 @@ async function findScanLoop() {
       onFindScan(codes[0].rawValue);
       return;
     }
+    // native vond niets — probeer zxing (Aztec/MaxiCode) elke ~500ms
+    if (window.__zxingRead && (!findLastZxing || Date.now() - findLastZxing > 500)) {
+      findLastZxing = Date.now();
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+        canvas.getContext('2d').drawImage(video, 0, 0);
+        const zx = await window.__zxingRead(canvas, { tryHarder: true, formats: ['Aztec', 'AztecCode', 'AztecRune', 'QRCode', 'DataMatrix', 'MaxiCode'] });
+        if (zx && zx.length) {
+          onFindScan(zx[0].text);
+          return;
+        }
+      } catch (e) { /* zxing fout — volgende beurt */ }
+    }
     findFailCount = 0;
   } catch (e) {
     findFailCount++;
@@ -998,6 +1043,7 @@ async function findScanLoop() {
   }
   setTimeout(findScanLoop, 50);
 }
+let findLastZxing = 0;
 
 function stopFindNative() {
   if (findNativeStream) {
@@ -1025,6 +1071,7 @@ document.getElementById('findTorchBtn').onclick = async () => {
 document.getElementById('findCloseBtn').onclick = stopFindScanner;
 
 function stopFindScanner() {
+  stopZxingLoop();
   if (findNativeStream) {
     stopFindNative();
   }
