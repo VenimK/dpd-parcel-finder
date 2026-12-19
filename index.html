@@ -72,8 +72,16 @@
   <section id="tab-scan">
     <div class="card">
       <div id="reader"></div>
+      <div id="scanCtrl" class="hidden" style="display:flex;gap:8px;margin-top:8px;align-items:center">
+        <button class="btn btn-ghost hidden" id="torchBtn" style="margin-top:0;width:auto;padding:10px 14px">🔦 Fakkel UIT</button>
+        <div id="zoomRow" class="hidden" style="flex:1;display:flex;align-items:center;gap:6px">
+          <span style="font-size:12px;color:var(--muted)">🔍</span>
+          <input type="range" id="zoomSlider" style="margin-top:0;flex:1">
+        </div>
+      </div>
       <button class="btn btn-primary" id="scanBtn">▶ Start Camera Scanner</button>
-      <p class="hint">Point the camera at the barcode on the DPD label. Make sure the whole barcode is visible.</p>
+      <p class="hint">Pakket ±15–25 cm van de camera, barcode horizontaal in beeld. Bij reflecting label: iets kantelen of fakkel aan. Werk niet te snel — houd het pakket stil tot het piept.</p>
+      <p class="hint" id="scanStatus" style="color:var(--blue);font-weight:600"></p>
     </div>
     <div class="card hidden" id="assignCard">
       <h2>✅ Scanned</h2>
@@ -207,21 +215,33 @@ async function startScanner() {
     scanner = new Html5Qrcode('reader');
     await scanner.start(
       { facingMode: 'environment' },
-      { fps: 10, qrbox: { width: 260, height: 140 }, formatsToSupport: [
-        Html5QrcodeSupportedFormats.CODE_128,
-        Html5QrcodeSupportedFormats.CODE_39,
-        Html5QrcodeSupportedFormats.EAN_13,
-        Html5QrcodeSupportedFormats.EAN_8,
-        Html5QrcodeSupportedFormats.ITF,
-        Html5QrcodeSupportedFormats.CODABAR,
-        Html5QrcodeSupportedFormats.QR_CODE,
-        Html5QrcodeSupportedFormats.DATA_MATRIX,
-        Html5QrcodeSupportedFormats.PDF_417
-      ]},
+      {
+        fps: 15,                          // snellere scans
+        qrbox: { width: 300, height: 160 }, // grotere scanzone = vaker succes
+        aspectRatio: 1.777,
+        // Hogere resolutie + focus-hulp: kritiek voor kleine dichte barcodes
+        videoConstraints: {
+          facingMode: 'environment',
+          width: { ideal: 1920 },
+          height: { ideal: 1080 }
+        },
+        formatsToSupport: [
+          Html5QrcodeSupportedFormats.CODE_128,
+          Html5QrcodeSupportedFormats.CODE_39,
+          Html5QrcodeSupportedFormats.EAN_13,
+          Html5QrcodeSupportedFormats.EAN_8,
+          Html5QrcodeSupportedFormats.ITF,
+          Html5QrcodeSupportedFormats.CODABAR,
+          Html5QrcodeSupportedFormats.QR_CODE,
+          Html5QrcodeSupportedFormats.DATA_MATRIX,
+          Html5QrcodeSupportedFormats.PDF_417
+        ]
+      },
       onScan
     );
     scanning = true;
     scanBtn.textContent = '⏹ Stop Scanner';
+    setupTorchAndZoom();
   } catch (e) {
     const s = String((e && e.name) || e);
     let msg = 'Camera error: ' + s;
@@ -233,6 +253,45 @@ async function startScanner() {
     console.error(e);
   }
 }
+
+// Fakkel + zoom via publieke API: getRunningTrackCameraCapabilities + applyVideoConstraints
+let torchOn = false;
+function setupTorchAndZoom() {
+  const ctrl = document.getElementById('scanCtrl');
+  ctrl.classList.remove('hidden');
+  try {
+    const caps = scanner.getRunningTrackCameraCapabilities();
+    const settings = scanner.getRunningTrackSettings();
+    // torch-knop alleen tonen als supported
+    const torchBtn = document.getElementById('torchBtn');
+    const torchSupported = caps && caps.torch && caps.torch.featureOn;
+    torchBtn.classList.toggle('hidden', !torchSupported);
+    // zoom-slider alleen tonen als supported
+    const zoomRow = document.getElementById('zoomRow');
+    const zoom = caps && caps.zoom;
+    const hasZoom = zoom && zoom.min !== undefined && zoom.max > zoom.min;
+    zoomRow.classList.toggle('hidden', !hasZoom);
+    if (hasZoom) {
+      const slider = document.getElementById('zoomSlider');
+      slider.min = zoom.min; slider.max = zoom.max; slider.step = zoom.step || 0.1;
+      slider.value = settings.zoom !== undefined ? settings.zoom : zoom.min;
+      slider.oninput = () => {
+        scanner.applyVideoConstraints({ advanced: [{ zoom: +slider.value }] }).catch(()=>{});
+      };
+    }
+  } catch (e) { /* capabilities niet beschikbaar — geen probleem */ }
+}
+
+document.getElementById('torchBtn').onclick = async () => {
+  try {
+    torchOn = !torchOn;
+    await scanner.applyVideoConstraints({ advanced: [{ torch: torchOn }] });
+    document.getElementById('torchBtn').textContent = torchOn ? '🔦 Fakkel AAN' : '🔦 Fakkel UIT';
+  } catch (e) {
+    torchOn = !torchOn; // terugdraaien bij fout
+    toast('Fakkel niet ondersteund op deze telefoon');
+  }
+};
 
 function stopScanner() {
   if (scanner && scanning) {
@@ -257,6 +316,8 @@ function onScan(code) {
   lastCode = code; lastTime = now;
   if (navigator.vibrate) navigator.vibrate(80);
   beep();
+  const st = document.getElementById('scanStatus');
+  if (st) st.textContent = '✓ Gescand: ' + code;
   showAssign(code);
 }
 
