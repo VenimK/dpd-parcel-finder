@@ -955,9 +955,23 @@ function startZxingLoop() {
     if (!video || !video.videoWidth) { zxingLoopId = setTimeout(tick, 300); return; }
     if (window.__zxingRead) {
       try {
+        // Preprocessing: 2x opschalen + contrast verhoging — kritiek voor
+        // vervage labels, camera ruis en lichte rotatie
         const canvas = document.createElement('canvas');
-        canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-        canvas.getContext('2d').drawImage(video, 0, 0);
+        const scale = Math.min(2, 1600 / Math.max(video.videoWidth, video.videoHeight));
+        canvas.width = Math.round(video.videoWidth * scale);
+        canvas.height = Math.round(video.videoHeight * scale);
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const d = img.data;
+        for (let i = 0; i < d.length; i += 4) {
+          const g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          const c = Math.max(0, Math.min(255, (g - 128) * 1.5 + 128));
+          d[i] = d[i + 1] = d[i + 2] = c;
+        }
+        ctx.putImageData(img, 0, 0);
         const zx = await window.__zxingRead(canvas, { tryHarder: true, formats: ['Aztec', 'AztecCode', 'AztecRune', 'MaxiCode'] });
         if (zx && zx.length) { onFindScan(zx[0].text); return; }
       } catch (e) { /* volgende beurt */ }
@@ -1023,8 +1037,19 @@ async function findScanLoop() {
       findLastZxing = Date.now();
       try {
         const canvas = document.createElement('canvas');
-        canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-        canvas.getContext('2d').drawImage(video, 0, 0);
+        const scale = Math.min(2, 1600 / Math.max(video.videoWidth, video.videoHeight));
+        canvas.width = Math.round(video.videoWidth * scale);
+        canvas.height = Math.round(video.videoHeight * scale);
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const d = img.data;
+        for (let i = 0; i < d.length; i += 4) {
+          const g = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          const c = Math.max(0, Math.min(255, (g - 128) * 1.5 + 128));
+          d[i] = d[i + 1] = d[i + 2] = c;
+        }
+        ctx.putImageData(img, 0, 0);
         const zx = await window.__zxingRead(canvas, { tryHarder: true, formats: ['Aztec', 'AztecCode', 'AztecRune', 'QRCode', 'DataMatrix', 'MaxiCode'] });
         if (zx && zx.length) {
           onFindScan(zx[0].text);
