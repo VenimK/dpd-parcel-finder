@@ -71,7 +71,9 @@
   <!-- ============ SCAN TAB ============ -->
   <section id="tab-scan">
     <div class="card">
+      <video id="scanVideo" playsinline muted class="hidden" style="width:100%;border-radius:12px"></video>
       <div id="reader"></div>
+      <p class="hint" id="scanEngine" style="text-align:right"></p>
       <div id="scanCtrl" class="hidden" style="display:flex;gap:8px;margin-top:8px;align-items:center">
         <button class="btn btn-ghost hidden" id="torchBtn" style="margin-top:0;width:auto;padding:10px 14px">🔦 Fakkel UIT</button>
         <div id="zoomRow" class="hidden" style="flex:1;display:flex;align-items:center;gap:6px">
@@ -206,20 +208,125 @@ function toast(msg) {
 const scanBtn = document.getElementById('scanBtn');
 scanBtn.onclick = () => scanning ? stopScanner() : startScanner();
 
+// Hybride scanner: native BarcodeDetector (Android Chrome, hardware- versneld)
+// met html5-qrcode als fallback. Native is veel beter in Code128 + QR.
+let nativeScanner = null;
+let nativeStream = null;
+let nativeLoopId = null;
+let nativeDetector = null;
+
+const NATIVE_FORMATS = ['code_128', 'code_39', 'ean_13', 'ean_8', 'itf', 'codabar', 'qr_code', 'data_matrix', 'pdf417'];
+
 async function startScanner() {
   if (!window.isSecureContext) {
     toast('⚠ Camera needs HTTPS or a local file. Open the hosted version.');
     return;
   }
+  // Probeer native BarcodeDetector eerst
+  if ('BarcodeDetector' in window) {
+    try {
+      const supported = await BarcodeDetector.getSupportedFormats();
+      const formats = NATIVE_FORMATS.filter(f => supported.includes(f));
+      if (formats.length) {
+        nativeDetector = new BarcodeDetector({ formats });
+        await startNativeScanner();
+        return;
+      }
+    } catch (e) { console.warn('native BarcodeDetector failed, fallback:', e); }
+  }
+  await startJsScanner();
+}
+
+async function startNativeScanner() {
+  try {
+    nativeStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }
+    });
+  } catch (e) {
+    const s = String((e && e.name) || e);
+    toast(cameraErrorMsg(s));
+    return;
+  }
+  const video = document.getElementById('scanVideo');
+  video.srcObject = nativeStream;
+  video.classList.remove('hidden');
+  document.getElementById('reader').classList.add('hidden');
+  scanning = true;
+  scanBtn.textContent = '⏹ Stop Scanner';
+  document.getElementById('scanEngine').textContent = '⚡ Native scanner (snem)';
+  setupTorchAndZoomNative();
+  scanLoop();
+}
+
+async function scanLoop() {
+  if (!scanning || !nativeDetector) return;
+  const video = document.getElementById('scanVideo');
+  try {
+    const codes = await nativeDetector.detect(video);
+    if (codes.length) {
+      onScan(codes[0].rawValue);
+      return;
+    }
+  } catch (e) { /* frame niet klaar — volgende beurt */ }
+  // ~20 checks per sec: snel genoeg, battery-vriendelijk
+  setTimeout(() => { scanLoop(); }, 50);
+}
+
+function cameraErrorMsg(s) {
+  let msg = 'Camera error: ' + s;
+  if (/NotAllowed|Permission|Referrer/i.test(s)) msg = '🔒 Camera blocked — allow camera permission for this site (tap the lock/info icon in the address bar → Permissions → Camera → Allow)';
+  else if (/NotFound|Devices/i.test(s)) msg = '📷 No camera found on this device';
+  else if (/NotReadable|TrackStart|busy/i.test(s)) msg = '📷 Camera is busy — close other apps using the camera (e.g. flashlight, another camera app)';
+  else if (/Secure/i.test(s)) msg = '⚠ Page is not secure (http) — camera only works on https';
+  return msg;
+}
+
+function setupTorchAndZoomNative() {
+  const ctrl = document.getElementById('scanCtrl');
+  ctrl.classList.remove('hidden');
+  try {
+    const track = nativeStream.getVideoTracks()[0];
+    const caps = track.getCapabilities ? track.getCapabilities() : {};
+    const torchBtn = document.getElementById('torchBtn');
+    torchBtn.classList.toggle('hidden', !caps.torch);
+    const zoomRow = document.getElementById('zoomRow');
+    const hasZoom = caps.zoom && caps.zoom.max > caps.zoom.min;
+    zoomRow.classList.toggle('hidden', !hasZoom);
+    if (hasZoom) {
+      const slider = document.getElementById('zoomSlider');
+      slider.min = caps.zoom.min; slider.max = caps.zoom.max; slider.step = caps.zoom.step || 0.1;
+      slider.value = track.getSettings().zoom !== undefined ? track.getSettings().zoom : caps.zoom.min;
+      slider.oninput = () => track.applyConstraints({ advanced: [{ zoom: +slider.value }] }).catch(()=>{});
+    }
+    nativeTrack = track;
+  } catch (e) {}
+}
+let nativeTrack = null;
+
+document.getElementById('torchBtn').onclick = async () => {
+  try {
+    torchOn = !torchOn;
+    if (nativeTrack) {
+      await nativeTrack.applyConstraints({ advanced: [{ torch: torchOn }] });
+    } else if (scanner) {
+      await scanner.applyVideoConstraints({ advanced: [{ torch: torchOn }] });
+    }
+    document.getElementById('torchBtn').textContent = torchOn ? '🔦 Fakkel AAN' : '🔦 Fakkel UIT';
+  } catch (e) {
+    torchOn = !torchOn;
+    toast('Fakkel niet ondersteund op deze telefoon');
+  }
+};
+
+async function startJsScanner() {
   try {
     scanner = new Html5Qrcode('reader');
     await scanner.start(
       { facingMode: 'environment' },
       {
-        fps: 15,                          // snellere scans
-        qrbox: { width: 300, height: 160 }, // grotere scanzone = vaker succes
+        fps: 15,
+        qrbox: { width: 300, height: 160 },
         aspectRatio: 1.777,
-        // Hogere resolutie + focus-hulp: kritiek voor kleine dichte barcodes
         videoConstraints: {
           facingMode: 'environment',
           width: { ideal: 1920 },
@@ -241,15 +348,10 @@ async function startScanner() {
     );
     scanning = true;
     scanBtn.textContent = '⏹ Stop Scanner';
+    document.getElementById('scanEngine').textContent = 'JS scanner (fallback)';
     setupTorchAndZoom();
   } catch (e) {
-    const s = String((e && e.name) || e);
-    let msg = 'Camera error: ' + s;
-    if (/NotAllowed|Permission|Referrer/i.test(s)) msg = '🔒 Camera blocked — allow camera permission for this site (tap the lock/info icon in the address bar → Permissions → Camera → Allow)';
-    else if (/NotFound|Devices/i.test(s)) msg = '📷 No camera found on this device';
-    else if (/NotReadable|TrackStart|busy/i.test(s)) msg = '📷 Camera is busy — close other apps using the camera (e.g. flashlight, another camera app)';
-    else if (/Secure/i.test(s)) msg = '⚠ Page is not secure (http) — camera only works on https';
-    toast(msg);
+    toast(cameraErrorMsg(String((e && e.name) || e)));
     console.error(e);
   }
 }
@@ -294,6 +396,20 @@ document.getElementById('torchBtn').onclick = async () => {
 };
 
 function stopScanner() {
+  // native mode
+  if (nativeStream) {
+    scanning = false;
+    if (nativeLoopId) cancelAnimationFrame(nativeLoopId);
+    nativeStream.getTracks().forEach(t => t.stop());
+    nativeStream = null;
+    nativeTrack = null;
+    const video = document.getElementById('scanVideo');
+    if (video) { video.srcObject = null; video.classList.add('hidden'); }
+    document.getElementById('reader').classList.remove('hidden');
+    scanBtn.textContent = '▶ Start Camera Scanner';
+    return;
+  }
+  // js mode
   if (scanner && scanning) {
     scanner.stop().then(() => scanner.clear()).catch(()=>{});
   }
