@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="nl">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
@@ -129,8 +129,8 @@ window.__zxingRead = readBarcodes;
   <!-- ============ FIND TAB ============ -->
   <section id="tab-find" class="hidden">
     <div class="stat-row">
-      <div class="stat"><div class="num" id="statIn">0</div><div class="lbl">IN STORAGE</div></div>
-      <div class="stat"><div class="num" id="statOut">0</div><div class="lbl">PICKED UP</div></div>
+      <div class="stat"><div class="num" id="statIn">0</div><div class="lbl">IN HUIS</div></div>
+      <div class="stat"><div class="num" id="statOut">0</div><div class="lbl">OPGEHAALD</div></div>
     </div>
     <div class="card">
       <div class="search-row">
@@ -186,7 +186,7 @@ const store = {
   set packages(v) { localStorage.setItem('pkgs', JSON.stringify(v)); },
   get locations() {
     const l = JSON.parse(localStorage.getItem('locs') || 'null');
-    return l || ['Shelf A','Shelf B','Shelf C','Shelf D','Floor 1','Floor 2'];
+    return l || ['Plank A','Plank B','Plank C','Plank D','Verdieping 1','Verdieping 2'];
   },
   set locations(v) { localStorage.setItem('locs', JSON.stringify(v)); }
 };
@@ -229,7 +229,7 @@ const NATIVE_FORMATS = ['code_128', 'code_39', 'ean_13', 'ean_8', 'itf', 'codaba
 
 async function startScanner() {
   if (!window.isSecureContext) {
-    toast('⚠ Camera needs HTTPS or a local file. Open the hosted version.');
+    toast('⚠ Camera werkt alleen via HTTPS — open de gehoste versie.');
     return;
   }
   // Probeer native BarcodeDetector eerst
@@ -553,7 +553,7 @@ function showAssign(code) {
   const warn = document.getElementById('dupWarn');
   if (dup) {
     warn.classList.remove('hidden');
-    warn.textContent = `⚠ Already in storage at ${dup.loc}${dup.name ? ' ('+dup.name+')' : ''} — arrived ${new Date(dup.ts).toLocaleString()}`;
+    warn.textContent = `⚠ Ligt al in huis op ${dup.loc}${dup.name ? ' ('+dup.name+')' : ''} — binnengekomen ${new Date(dup.ts).toLocaleString()}`;
   } else warn.classList.add('hidden');
   document.getElementById('nameInput').focus();
 }
@@ -568,8 +568,8 @@ function fillLocSelect() {
   sel.onchange = () => document.getElementById('newLocInput').classList.toggle('hidden', sel.value !== '__new');
 }
 
-document.getElementById('saveBtn').onclick = () => {
-  const code = cleanCode(document.getElementById('codeInput').value);
+  document.getElementById('saveBtn').onclick = () => {
+  const code = extractTrackingNumber(cleanCode(document.getElementById('codeInput').value));
   if (!code) { toast('Trackingnummer is leeg'); return; }
   let loc = document.getElementById('locSelect').value;
   if (loc === '__new') {
@@ -623,8 +623,7 @@ async function autoCropAndOcr(dataUrl) {
     ctx.drawImage(img, 0, 0, cw, ch, 0, 0, cw, ch);
     await runOcr(canvas, 'auto');
   } catch (e) {
-    toast('Auto-crop mislukt: ' + e.message);
-    ocrInput.click(); // fallback naar handmatige foto
+    toast('Auto-crop mislukt — maak handmatig een foto');
   }
   ocrBtn.disabled = false;
   ocrBtn.textContent = '📷 Foto van label → herken naam & adres';
@@ -1013,7 +1012,7 @@ function showOcrLines(data, autoMode) {
 
 function updateHint() {
   const v = document.getElementById('codeInput').value.trim();
-  document.getElementById('scanHint').textContent = v ? 'Search later with last digits: ' + v.slice(-4) : '';
+  document.getElementById('scanHint').textContent = v ? 'Zoek later op laatste cijfers: ' + v.slice(-4) : '';
 }
 
 function resetAssign() {
@@ -1025,7 +1024,7 @@ function resetAssign() {
 
 // ---------- manual ----------
 document.getElementById('manualBtn').onclick = () => {
-  const code = document.getElementById('manualCode').value.trim();
+  const code = extractTrackingNumber(document.getElementById('manualCode').value.trim());
   if (!code) { toast('Vul een trackingnummer in'); return; }
   document.getElementById('manualCode').value = '';
   showAssign(code);
@@ -1332,11 +1331,13 @@ function renderResults() {
             <div class="meta">${p.name ? esc(p.name)+' · ' : ''}${p.addr ? esc(p.addr)+' · ' : ''}${new Date(p.ts).toLocaleDateString()} ${new Date(p.ts).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}${p.done?' · ✓ opgehaald':''}</div>
           </div>
           <div class="pkg-actions">
-            <button class="icon-btn ${p.done?'':'green'}" onclick="toggleDone('${p.ts}')">${p.done?'↩':'✓'}</button>
-            <button class="icon-btn" onclick="movePkg('${p.ts}')">→</button>
+            <button class="icon-btn ${p.done?'':'green'}" data-toggle="${p.ts}">${p.done?'↩':'✓'}</button>
+            <button class="icon-btn" data-move="${p.ts}">→</button>
           </div>
         </div>`).join('')}
     </div>`).join('');
+  box.querySelectorAll('[data-toggle]').forEach(b => b.onclick = () => toggleDone(b.dataset.toggle));
+  box.querySelectorAll('[data-move]').forEach(b => b.onclick = () => movePkg(b.dataset.move));
 }
 
 function toggleDone(ts) {
@@ -1350,7 +1351,8 @@ function movePkg(ts) {
   const p = pkgs.find(x => String(x.ts) === ts);
   if (!p) return;
   const locs = store.locations;
-  const i = locs.indexOf(p.loc);
+  let i = locs.indexOf(p.loc);
+  if (i < 0) i = 0; // locatie verwijderd → val terug op eerste
   const next = locs[(i + 1) % locs.length];
   p.loc = next; store.packages = pkgs; renderResults();
   toast('Verplaatst naar ' + next);
@@ -1362,8 +1364,9 @@ function renderLocations() {
   box.innerHTML = store.locations.map(l => {
     const n = store.packages.filter(p => p.loc === l && !p.done).length;
     return `<div class="pkg" style="margin-bottom:6px"><div><strong>${esc(l)}</strong> <span class="meta">(${n} in huis)</span></div>
-      <button class="icon-btn" onclick="removeLoc('${esc(l)}')">🗑</button></div>`;
+      <button class="icon-btn" data-rmloc="${esc(l)}">🗑</button></div>`;
   }).join('') || '<div class="empty">Nog geen locaties</div>';
+  box.querySelectorAll('[data-rmloc]').forEach(b => b.onclick = () => removeLoc(b.dataset.rmloc));
 }
 
 document.getElementById('addLocBtn').onclick = () => {
