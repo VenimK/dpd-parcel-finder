@@ -77,7 +77,7 @@ window.__zxingRead = readBarcodes;
   <span style="font-size:22px">📦</span>
   <h1>Pakketzoeker</h1>
   <span class="badge" id="countBadge">0</span>
-  <span id="ver" style="margin-left:auto;font-size:11px;opacity:.7">v11</span>
+  <span id="ver" style="margin-left:auto;font-size:11px;opacity:.7">v12</span>
 </header>
 
 <main>
@@ -1311,45 +1311,50 @@ function onFindScan(raw) {
   const now = Date.now();
   if (raw === lastFind && now - lastFindTime < 3000) return;
   lastFind = raw; lastFindTime = now;
-  // DPD E-Label QR = GS1 structuur: [GS] velden, parcel number = 14 cijfers
-  // Voorbeeld: [)>RS01 GS 02 GS 5656AE GS NL GS 101 GS 05222835035000 GS...
-  // Strategy: extract candidate 14-digit parcel numbers from the raw string.
-  const candidates = [];
-  // 0) Belgisch DPD parcel-prefix: 0530... (bijv. 05305107159096)
+  // DPD E-Label QR = GS1 structuur: [GS] velden met AI-prefixes (02, 21, 101...).
+  // Het echte pakketnummer (14 cijfers) zit daarin verschoven: een AI-prefix kan
+  // eraan plakken ("02" + 14 cijfers = 18-cijferige run) of het nummer zit
+  // middenin een langere barcode. Daarom: ELK 14-cijferig venster uit elke
+  // digit-run >= 14 als kandidaat, en in beide richtingen matchen.
   const s = String(raw).replace(/[\x00-\x1f]/g, '');
+  const candidates = [];
+  const push = (c) => { if (c && !candidates.includes(c)) candidates.push(c); };
+  // 0) Belgisch DPD parcel-prefix: 0530... (bijv. 05305107159096)
   const pref0530 = s.match(/0530\d{10}/);
-  if (pref0530) candidates.push(pref0530[0]);
-  // 1) split on GS (\x1d) and US (\x1f) control chars, look for 14-digit tokens
-  const tokens = String(raw).split(/[\x1d\x1f]/);
-  for (const t of tokens) {
-    const m = t.match(/\b(\d{14})\b/);
-    if (m) candidates.push(m[1]);
+  if (pref0530) push(pref0530[0]);
+  // 1) alle 14-cijferige vensters per digit-run (AI-prefix-shuffle dekt)
+  for (const run of s.match(/\d{14,}/g) || []) {
+    for (let i = 0; i + 14 <= run.length; i++) push(run.slice(i, i + 14));
   }
-  // 2) fallback: any 14-digit run in the whole string
-  const all = String(raw).match(/\d{14}/g);
-  if (all) candidates.push(...all);
-  // 3) also try the cleaned code itself
+  // 2) de opgeschoonde code zelf (laatste 14 cijfers)
   const code = cleanCode(raw);
   const codeDigits = code.replace(/\D/g, '');
-  if (codeDigits.length >= 14) candidates.push(codeDigits.slice(-14));
+  if (codeDigits.length >= 14) push(codeDigits.slice(-14));
 
-  // match against stored parcels: the 14-digit parcel number sits in the
-  // MIDDLE of the 28-digit barcode (ZIP+parcel+service+country+check),
-  // so use includes, not endsWith
+  // match tegen opgeslagen pakketten: beide richtingen — de QR bevat ofwel
+  // de 14 cijfers, of een langere reeks waarin het pakketnummer voorkomt
+  const pkgs = store.packages.filter(p => !p.done);
   let match = null;
   for (const cand of candidates) {
-    match = store.packages.find(p => !p.done && p.code.replace(/\D/g, '').includes(cand));
+    for (const p of pkgs) {
+      const pd = p.code.replace(/\D/g, '');
+      if (pd.includes(cand) || cand.includes(pd)) { match = p; break; }
+    }
     if (match) break;
   }
-  // last resort: last 4 digits
-  if (!match && candidates.length) {
-    const tail4 = candidates[0].slice(-4);
-    match = store.packages.find(p => !p.done && p.code.endsWith(tail4));
+  // last resort: laatste 4 cijfers — over ALLE kandidaten, niet alleen de eerste
+  if (!match) {
+    for (const cand of candidates) {
+      const t4 = cand.slice(-4);
+      match = pkgs.find(p => p.code.replace(/\D/g, '').endsWith(t4));
+      if (match) break;
+    }
   }
   if (navigator.vibrate) navigator.vibrate(80);
   beep();
   stopFindScanner();
-  showFound(match, code);
+  // bij niet-found: toon wat de QR eigenlijk bevat, handig voor debuggen
+  showFound(match, match ? match.code : (candidates.slice(0, 4).join(' · ') || code));
 }
 
 function showFound(p, rawCode) {
