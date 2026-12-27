@@ -1,7 +1,7 @@
 // Pakketzoeker service worker: app-shell offline + cache-first voor CDN-scripts
 // en OCR-modellen. De app zelf cachet modellen al in 'ocr-models-v1'; deze SW
 // vangt die fetches ook af zodat alles overleeft op een verse device.
-const CACHE = 'pakketzoeker-v1';
+const CACHE = 'pakketzoeker-v2';
 const PRE = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 const CDN_HOSTS = /(^|\.)(jsdelivr\.net|unpkg\.com|paddle-model-ecology\.bj\.bcebos\.com|huggingface\.co|cdn\.jsdelivr\.net)$/;
 
@@ -27,6 +27,21 @@ self.addEventListener('fetch', (e) => {
   const cdn = CDN_HOSTS.test(url.hostname);
   if (!sameOrigin && !cdn) return; // camera, dpdgroup, etc. nooit cacheën
 
+  // App-shell (navigatie): NETWORK-FIRST, cache als offline-fallback.
+  // Cache-first zou een oude index.html serveren totdat sw.js zelf verandert.
+  if (req.mode === 'navigate') {
+    e.respondWith(
+      fetch(req)
+        .then((res) => {
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
+          return res;
+        })
+        .catch(() => caches.match(req, { ignoreSearch: true }).then((hit) => hit || caches.match('./index.html')))
+    );
+    return;
+  }
+
   e.respondWith(
     caches.match(req, { ignoreSearch: sameOrigin }).then((hit) => {
       if (hit) return hit;
@@ -39,10 +54,7 @@ self.addEventListener('fetch', (e) => {
           }
           return res;
         })
-        .catch(() => {
-          // netwerk faalt: voor navigaties de app-shell tonen
-          if (req.mode === 'navigate') return caches.match('./index.html');
-        });
+        .catch(() => {})
     })
   );
 });
