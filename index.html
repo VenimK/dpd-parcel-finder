@@ -77,7 +77,7 @@ window.__zxingRead = readBarcodes;
   <span style="font-size:22px">📦</span>
   <h1>Pakketzoeker</h1>
   <span class="badge" id="countBadge">0</span>
-  <span id="ver" style="margin-left:auto;font-size:11px;opacity:.7">v10</span>
+  <span id="ver" style="margin-left:auto;font-size:11px;opacity:.7">v11</span>
 </header>
 
 <main>
@@ -244,9 +244,7 @@ scanBtn.onclick = () => scanning ? stopScanner() : startScanner();
 
 // Hybride scanner: native BarcodeDetector (Android Chrome, hardware- versneld)
 // met html5-qrcode als fallback. Native is veel beter in Code128 + QR.
-let nativeScanner = null;
 let nativeStream = null;
-let nativeLoopId = null;
 let nativeDetector = null;
 
 const NATIVE_FORMATS = ['code_128', 'code_39', 'ean_13', 'ean_8', 'itf', 'codabar', 'qr_code', 'data_matrix', 'pdf417'];
@@ -519,7 +517,9 @@ function onScan(code) {
 // vang een frame van de camera op zodat de gebruiker geen aparte foto hoeft te maken
 let scanFrameDataUrl = null;
 function captureScanFrame() {
-  const video = document.getElementById('scanVideo');
+  // native mode: #scanVideo; JS-fallback (html5-qrcode): video zit in #reader
+  const native = document.getElementById('scanVideo');
+  const video = (native && native.videoWidth) ? native : document.querySelector('#reader video');
   if (!video || !video.videoWidth) { scanFrameDataUrl = null; return; }
   try {
     const canvas = document.createElement('canvas');
@@ -719,9 +719,10 @@ ocrInput.onchange = async (e) => {
   if (!file) return;
   ocrInput.value = '';
   // toon crop-screen: gebruiker kader rond adresblok
-  const url = URL.createObjectURL(file);
+  if (cropUrl) URL.revokeObjectURL(cropUrl);
+  cropUrl = URL.createObjectURL(file);
   const img = document.getElementById('cropImg');
-  img.src = url;
+  img.src = cropUrl;
   const box = document.getElementById('cropBox');
   box.style.left = '2%'; box.style.top = '4%';
   box.style.width = '62%'; box.style.height = '55%';
@@ -730,6 +731,7 @@ ocrInput.onchange = async (e) => {
 };
 
 let currentFile = null;
+let cropUrl = null; // object-URL van de crop-preview; wordt bij volgende foto vrijgegeven
 
 // Kader interactie:
 //  - sleep binnen het kader => verplaatsen
@@ -937,7 +939,7 @@ async function runOcr(source, mode, expectCode) {
       // Fallback: Tesseract (altijd beschikbaar)
       console.warn('PaddleOCR failed, fallback naar Tesseract:', err);
       ocrBtn.textContent = '⏳ Herkennen (Tesseract)…';
-      const { data } = await Tesseract.recognize(processed, 'eng', {
+      const { data } = await Tesseract.recognize(processed, 'nld+eng', {
         logger: m => {
           if (m.status === 'recognizing text')
             ocrBtn.textContent = '⏳ Herkennen… ' + Math.round(m.progress * 100) + '%';
@@ -1295,8 +1297,11 @@ function stopFindScanner() {
     stopFindNative();
   }
   if (findScanner) {
-    findScanner.stop().then(() => findScanner.clear()).catch(() => {});
+    // lokaal vastleggen: findScanner wordt direct op null gezet, anders is
+    // clear() in de .then te laat en blijft de video-instance hangen
+    const s = findScanner;
     findScanner = null;
+    s.stop().then(() => s.clear()).catch(() => {});
   }
   document.getElementById('findModal').classList.add('hidden');
 }
@@ -1420,10 +1425,10 @@ function renderResults() {
             <div class="meta">${p.name ? esc(p.name)+' · ' : ''}${p.addr ? esc(p.addr)+' · ' : ''}${new Date(p.ts).toLocaleDateString()} ${new Date(p.ts).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}${p.done?' · ✓ opgehaald':''}${ddl}</div>
           </div>
           <div class="pkg-actions">
-            <a class="icon-btn" href="${dpdTrackUrl(p.code)}" target="_blank" rel="noopener" title="Traceer bij DPD" style="text-decoration:none">🔍</a>
-            <button class="icon-btn" data-share="${p.ts}" title="Deel locatie">📤</button>
-            <button class="icon-btn ${p.done?'':'green'}" data-toggle="${p.ts}">${p.done?'↩':'✓'}</button>
-            <button class="icon-btn" data-move="${p.ts}">→</button>
+            <a class="icon-btn" href="${dpdTrackUrl(p.code)}" target="_blank" rel="noopener" title="Traceer bij DPD" aria-label="Traceer bij DPD" style="text-decoration:none">🔍</a>
+            <button class="icon-btn" data-share="${p.ts}" title="Deel locatie" aria-label="Deel locatie">📤</button>
+            <button class="icon-btn ${p.done?'':'green'}" data-toggle="${p.ts}" aria-label="${p.done?'Terug in huis':'Markeer als opgehaald'}">${p.done?'↩':'✓'}</button>
+            <button class="icon-btn" data-move="${p.ts}" aria-label="Verplaats naar volgende locatie">→</button>
           </div>
         </div>`;
       }).join('')}
@@ -1495,6 +1500,7 @@ document.getElementById('exportBtn').onclick = () => {
   a.href = URL.createObjectURL(blob);
   a.download = 'parcel-backup-' + new Date().toISOString().slice(0,10) + '.json';
   a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000); // na de download vrijgeven
 };
 
 // ---------- backup herstel (import) ----------
