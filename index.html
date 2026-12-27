@@ -77,7 +77,7 @@ window.__zxingRead = readBarcodes;
   <span style="font-size:22px">📦</span>
   <h1>Pakketzoeker</h1>
   <span class="badge" id="countBadge">0</span>
-  <span id="ver" style="margin-left:auto;font-size:11px;opacity:.7">v12</span>
+  <span id="ver" style="margin-left:auto;font-size:11px;opacity:.7">v13</span>
 </header>
 
 <main>
@@ -486,19 +486,26 @@ function extractTrackingNumber(code) {
   // Belgische DPD-pakketten beginnen vaak op 0530
   const be = digits.match(/0530\d{10}/);
   if (be) return be[0];
-  // andere DPD-patronen: 14 cijfers die niet met een postcode beginnen
-  if (/^\d{28}$/.test(digits)) {
-    // 28-cijferige DPD barcode: parcelnummer zit in het midden
-    return digits.slice(7, 21);
+  // Lange DPD-barcodes (24-30 cijfers, bijv. "05656AE052228350349251015286"):
+  // opbouw = [rit/postcode-prefix][14-cijferig pakketnummer][service+land].
+  // Service+land is constant 7 cijfers ("101"+"5286", "1010569"), dus het
+  // pakketnummer = de 14 cijfers vóór die laatste 7. Dit dekt zowel 26- als
+  // 28-cijferige bars en pakt het consignmentnummer ("0522...") in plaats van
+  // de eerste 14 cijfers (die de postcode-prefix over de rand laten lopen).
+  if (digits.length >= 24 && digits.length <= 30) {
+    return digits.slice(digits.length - 21, digits.length - 7);
   }
   // generiek: eerste 14-cijferige reeks
   const m = digits.match(/\d{14}/);
   if (m) return m[0];
   return code;
 }
-function onScan(code) {
-  code = cleanCode(code);
-  code = extractTrackingNumber(code); // toon het echte trackingnummer, niet de hele barcode
+let lastScanRaw = null; // volledige (opgeschoonde) barcode van de laatste scan/manual invoer
+function onScan(rawCode) {
+  const full = cleanCode(rawCode);
+  lastScanRaw = full; // volledige barcode bewaren — QR-matching kan er later
+  // alsnog het consignmentnummer uit halen
+  const code = extractTrackingNumber(full); // toon het echte trackingnummer, niet de hele barcode
   const now = Date.now();
   if (code === lastCode && now - lastTime < 3000) return; // debounce
   lastCode = code; lastTime = now;
@@ -640,6 +647,8 @@ document.getElementById('saveBtn').onclick = () => {
   while (pkgs.some(p => p.ts === ts)) ts++;
   pkgs.unshift({
     code: code,
+    raw: lastScanRaw || code, // volledige barcode: QR van de klant kan een ander
+                               // 14-cijferig nummer (consignment) bevatten
     name: document.getElementById('nameInput').value.trim(),
     addr: document.getElementById('addrInput').value.trim(),
     loc, ts, done: false
@@ -1090,8 +1099,10 @@ function resetAssign() {
 
 // ---------- manual ----------
 document.getElementById('manualBtn').onclick = () => {
-  const code = extractTrackingNumber(document.getElementById('manualCode').value.trim());
+  const raw = document.getElementById('manualCode').value.trim();
+  const code = extractTrackingNumber(raw);
   if (!code) { toast('Vul een trackingnummer in'); return; }
+  lastScanRaw = raw;
   document.getElementById('manualCode').value = '';
   showAssign(code);
 };
@@ -1338,7 +1349,9 @@ function onFindScan(raw) {
   for (const cand of candidates) {
     for (const p of pkgs) {
       const pd = p.code.replace(/\D/g, '');
-      if (pd.includes(cand) || cand.includes(pd)) { match = p; break; }
+      const rd = (p.raw || '').replace(/\D/g, '');
+      if (pd.includes(cand) || cand.includes(pd) ||
+          (rd.length >= 14 && (rd.includes(cand) || cand.includes(rd)))) { match = p; break; }
     }
     if (match) break;
   }
