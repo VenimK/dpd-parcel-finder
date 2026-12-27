@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#003399">
 <title>Pakketzoeker</title>
-<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" integrity="sha384-c9d8RFSL+u3exBOJ4Yp3HUJXS4znl9f+z66d1y54ig+ea249SpqR+w1wyvXz/lk+" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js" integrity="sha384-GJqSu7vueQ9qN0E9yLPb3Wtpd7OrgK8KmYzC8T1IysG1bcvxvIO4qtYR/D3A991F" crossorigin="anonymous"></script>
 <script type="module">
 // zxing-wasm: ondersteunt Aztec + MaxiCode (niet in html5-qrcode / native BarcodeDetector)
 import { readBarcodes } from 'https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.9/dist/es/reader/index.js';
@@ -182,13 +182,27 @@ window.__zxingRead = readBarcodes;
 
 <script>
 const store = {
-  get packages() { return JSON.parse(localStorage.getItem('pkgs') || '[]'); },
-  set packages(v) { localStorage.setItem('pkgs', JSON.stringify(v)); },
-  get locations() {
-    const l = JSON.parse(localStorage.getItem('locs') || 'null');
-    return l || ['Plank A','Plank B','Plank C','Plank D','Verdieping 1','Verdieping 2'];
+  get packages() {
+    try {
+      const v = JSON.parse(localStorage.getItem('pkgs') || '[]');
+      return Array.isArray(v) ? v : [];
+    } catch (e) { console.warn('pkgs corrupt, reset:', e); return []; }
   },
-  set locations(v) { localStorage.setItem('locs', JSON.stringify(v)); }
+  set packages(v) {
+    try { localStorage.setItem('pkgs', JSON.stringify(v)); }
+    catch (e) { toast('⚠ Opslag vol — kon pakketten niet opslaan'); }
+  },
+  get locations() {
+    try {
+      const l = JSON.parse(localStorage.getItem('locs') || 'null');
+      if (Array.isArray(l) && l.length) return l;
+    } catch (e) { console.warn('locs corrupt, reset:', e); }
+    return ['Plank A','Plank B','Plank C','Plank D','Verdieping 1','Verdieping 2'];
+  },
+  set locations(v) {
+    try { localStorage.setItem('locs', JSON.stringify(v)); }
+    catch (e) { toast('⚠ Opslag vol — kon locatie niet opslaan'); }
+  }
 };
 
 let scanner = null, scanning = false, pendingCode = null;
@@ -433,17 +447,6 @@ function setupTorchAndZoom() {
   } catch (e) { /* capabilities niet beschikbaar — geen probleem */ }
 }
 
-document.getElementById('torchBtn').onclick = async () => {
-  try {
-    torchOn = !torchOn;
-    await scanner.applyVideoConstraints({ advanced: [{ torch: torchOn }] });
-    document.getElementById('torchBtn').textContent = torchOn ? '🔦 Fakkel AAN' : '🔦 Fakkel UIT';
-  } catch (e) {
-    torchOn = !torchOn; // terugdraaien bij fout
-    toast('Fakkel niet ondersteund op deze telefoon');
-  }
-};
-
 function stopScanner() {
   // native mode
   if (nativeStream) {
@@ -517,9 +520,13 @@ function captureScanFrame() {
   } catch (e) { scanFrameDataUrl = null; }
 }
 
+let beepCtx = null;
 function beep() {
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    // hergebruik één AudioContext — een nieuwe per scan laat contexts stapelen
+    if (!beepCtx || beepCtx.state === 'closed') beepCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (beepCtx.state === 'suspended') beepCtx.resume();
+    const ctx = beepCtx;
     const o = ctx.createOscillator(), g = ctx.createGain();
     o.connect(g); g.connect(ctx.destination);
     o.frequency.value = 880; g.gain.value = 0.15;
@@ -578,11 +585,15 @@ function fillLocSelect() {
     if (!store.locations.includes(loc)) { store.locations = [...store.locations, loc]; }
   }
   const pkgs = store.packages;
+  // ts is de identifier voor toggle/move/hand-over — garandeer uniciteit
+  // (twee opslagen in dezelfde millisecond zouden anders dezelfde pkg raken)
+  let ts = Date.now();
+  while (pkgs.some(p => p.ts === ts)) ts++;
   pkgs.unshift({
     code: code,
     name: document.getElementById('nameInput').value.trim(),
     addr: document.getElementById('addrInput').value.trim(),
-    loc, ts: Date.now(), done: false
+    loc, ts, done: false
   });
   store.packages = pkgs;
   toast('Opgeslagen bij ' + loc + ' ✓');
@@ -634,6 +645,7 @@ let autoOcrRunning = false;
 async function autoOcrFromFrame() {
   if (autoOcrRunning || !scanFrameDataUrl) return;
   autoOcrRunning = true;
+  const codeAtScan = pendingCode; // koppelt dit OCR-resultaat aan deze scan
   const st = document.getElementById('scanStatus');
   if (st) st.textContent = '⏳ Naam & adres herkennen…';
   try {
@@ -644,10 +656,10 @@ async function autoOcrFromFrame() {
     canvas.width = cw;
     canvas.height = ch;
     canvas.getContext('2d').drawImage(img, 0, 0, cw, ch, 0, 0, cw, ch);
-    await runOcr(canvas, 'auto');
-    if (st) st.textContent = '✓ Gescand';
+    await runOcr(canvas, 'auto', codeAtScan);
+    if (st && pendingCode === codeAtScan) st.textContent = '✓ Gescand';
   } catch (e) {
-    if (st) st.textContent = '⚠ Adresherkenning mislukt — vul handmatig in';
+    if (st && pendingCode === codeAtScan) st.textContent = '⚠ Adresherkenning mislukt — vul handmatig in';
   }
   autoOcrRunning = false;
 }
@@ -852,7 +864,7 @@ function buildTar(files) {
   return out;
 }
 
-async function runOcr(source, mode) {
+async function runOcr(source, mode, expectCode) {
   if (!source) return;
   ocrBtn.disabled = true;
   const origLabel = ocrBtn.textContent;
@@ -885,7 +897,7 @@ async function runOcr(source, mode) {
       });
       result = data;
     }
-    showOcrLines(result, mode === 'auto');
+    showOcrLines(result, mode === 'auto', expectCode);
   } catch (err) {
     toast('OCR fout: ' + (err && err.message ? err.message : err));
   }
@@ -935,7 +947,9 @@ async function preprocessImage(source) {
   return canvas;
 }
 
-function showOcrLines(data, autoMode) {
+function showOcrLines(data, autoMode, expectCode) {
+  // verouderde scan: gebruiker heeft intussen opnieuw gescand — niet invullen
+  if (autoMode && expectCode && pendingCode !== expectCode) return;
   const words = data.words || [];
   const avgConf = words.length ? words.reduce((s, w) => s + w.confidence, 0) / words.length : 0;
   // alleen regels die op echte tekst lijken (genoeg letters) — symboolrommel eruit filteren
@@ -1047,6 +1061,10 @@ document.getElementById('scanFindBtn').onclick = async () => {
       }
     } catch (e) { console.warn('find native failed:', e); }
   }
+  startFindJs();
+};
+
+async function startFindJs() {
   try {
     findScanner = new Html5Qrcode('findReader');
     await findScanner.start(
@@ -1064,13 +1082,16 @@ document.getElementById('scanFindBtn').onclick = async () => {
   } catch (e) {
     toast('Camera fout: ' + ((e && e.name) || e));
   }
-};
+}
 
 // zxing-loop: leest Aztec/MaxiCode frames van een actief video-element
 let zxingLoopId = null;
+let zxingGen = 0; // generatie-counter: voorkomt dat een in-flight await de loop resurrectioneert na stop
 function startZxingLoop() {
   stopZxingLoop();
+  const gen = ++zxingGen;
   const tick = async () => {
+    if (gen !== zxingGen) return; // loop is gestopt terwijl we wachtten
     const video = document.querySelector('#findReader video') || document.getElementById('findVideo');
     if (!video || !video.videoWidth) { zxingLoopId = setTimeout(tick, 300); return; }
     if (window.__zxingRead) {
@@ -1093,14 +1114,17 @@ function startZxingLoop() {
         }
         ctx.putImageData(img, 0, 0);
         const zx = await window.__zxingRead(canvas, { tryHarder: true, formats: ['Aztec', 'AztecCode', 'AztecRune', 'MaxiCode'] });
+        if (gen !== zxingGen) return; // gestopt tijdens de await — niet herstarten
         if (zx && zx.length) { onFindScan(zx[0].text); return; }
       } catch (e) { /* volgende beurt */ }
     }
+    if (gen !== zxingGen) return;
     zxingLoopId = setTimeout(tick, 400);
   };
   tick();
 }
 function stopZxingLoop() {
+  zxingGen++; // invalidated in-flight ticks
   if (zxingLoopId) { clearTimeout(zxingLoopId); zxingLoopId = null; }
 }
 
@@ -1182,7 +1206,7 @@ async function findScanLoop() {
     findFailCount++;
     if (findFailCount > 40) {
       stopFindNative();
-      document.getElementById('scanFindBtn').click(); // fallback naar JS
+      startFindJs(); // direct naar JS-scanner, niet opnieuw via de knop (die zou weer native proberen)
       return;
     }
   }
@@ -1309,18 +1333,18 @@ document.getElementById('searchBtn').onclick = renderResults;
 function renderResults() {
   const q = document.getElementById('searchInput').value.trim().toLowerCase();
   const pkgs = store.packages.filter(p =>
-    !q || p.code.toLowerCase().includes(q) || (p.name||'').toLowerCase().includes(q) || (p.addr||'').toLowerCase().includes(q) || p.loc.toLowerCase().includes(q)
+    !q || p.code.toLowerCase().includes(q) || (p.name||'').toLowerCase().includes(q) || (p.addr||'').toLowerCase().includes(q) || (p.loc||'').toLowerCase().includes(q)
   );
   const box = document.getElementById('results');
   document.getElementById('statIn').textContent = store.packages.filter(p=>!p.done).length;
   document.getElementById('statOut').textContent = store.packages.filter(p=>p.done).length;
   if (!pkgs.length) {
-    box.innerHTML = '<div class="empty">Geen pakketten gevonden' + (q ? ' voor "'+q+'"' : '') + '</div>';
+    box.innerHTML = '<div class="empty">Geen pakketten gevonden' + (q ? ' voor &quot;'+esc(q)+'&quot;' : '') + '</div>';
     return;
   }
   // group by location
   const groups = {};
-  pkgs.forEach(p => { (groups[p.loc] = groups[p.loc] || []).push(p); });
+  pkgs.forEach(p => { (groups[p.loc || '?'] = groups[p.loc || '?'] || []).push(p); });
   box.innerHTML = Object.keys(groups).sort().map(loc => `
     <div class="card">
       <h2>📍 ${esc(loc)}</h2>
@@ -1351,6 +1375,7 @@ function movePkg(ts) {
   const p = pkgs.find(x => String(x.ts) === ts);
   if (!p) return;
   const locs = store.locations;
+  if (!locs.length) { toast('Geen locaties — voeg er eerst een toe in Instellingen'); return; }
   let i = locs.indexOf(p.loc);
   if (i < 0) i = 0; // locatie verwijderd → val terug op eerste
   const next = locs[(i + 1) % locs.length];
@@ -1402,7 +1427,7 @@ function updateBadge() {
   document.getElementById('countBadge').textContent = store.packages.filter(p=>!p.done).length;
 }
 
-function esc(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+function esc(s) { const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
 
 updateBadge();
 </script>
