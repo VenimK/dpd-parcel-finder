@@ -1303,6 +1303,7 @@ function showFound(p, rawCode) {
   if (!p) {
     card.innerHTML = `<h2>❌ Niet gevonden</h2>
       <p class="hint">Geen pakket in huis voor: ${esc(rawCode)}</p>
+      <a class="btn btn-primary" href="${dpdTrackUrl(rawCode)}" target="_blank" rel="noopener">🔍 Traceer bij DPD</a>
       <button class="btn btn-ghost" onclick="document.getElementById('foundCard').classList.add('hidden')">Sluiten</button>`;
     return;
   }
@@ -1313,6 +1314,7 @@ function showFound(p, rawCode) {
         <div class="meta">${p.name ? esc(p.name) + ' · ' : ''}${p.addr ? esc(p.addr) + ' · ' : ''}binnen ${new Date(p.ts).toLocaleDateString()}</div>
       </div>
     </div>
+    <a class="btn btn-primary" href="${dpdTrackUrl(p.code)}" target="_blank" rel="noopener">🔍 Traceer bij DPD</a>
     <button class="btn btn-yellow" id="handOverBtn">✓ Overhandigd — uit huis</button>
     <button class="btn btn-ghost" onclick="document.getElementById('foundCard').classList.add('hidden')">Sluiten</button>`;
   document.getElementById('handOverBtn').onclick = () => {
@@ -1355,6 +1357,7 @@ function renderResults() {
             <div class="meta">${p.name ? esc(p.name)+' · ' : ''}${p.addr ? esc(p.addr)+' · ' : ''}${new Date(p.ts).toLocaleDateString()} ${new Date(p.ts).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}${p.done?' · ✓ opgehaald':''}</div>
           </div>
           <div class="pkg-actions">
+            <a class="icon-btn" href="${dpdTrackUrl(p.code)}" target="_blank" rel="noopener" title="Traceer bij DPD" style="text-decoration:none">🔍</a>
             <button class="icon-btn ${p.done?'':'green'}" data-toggle="${p.ts}">${p.done?'↩':'✓'}</button>
             <button class="icon-btn" data-move="${p.ts}">→</button>
           </div>
@@ -1428,6 +1431,13 @@ function updateBadge() {
 }
 
 function esc(s) { const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+
+// DPD "My Parcels" tracking-deeplink — zelfde URL bouwt DPD's eigen zoek-widget:
+// https://www.dpd.com/nl/en/receiving/track/ concatenated het parcelNumber achter dit base-URL
+function dpdTrackUrl(code) {
+  const n = String(code).replace(/\D/g, '');
+  return 'https://www.dpdgroup.com/nl/mydpd/my-parcels/search?lang=nl_NL&parcelNumber=' + encodeURIComponent(n);
+}
 
 updateBadge();
 </script>
