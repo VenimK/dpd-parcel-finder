@@ -1,0 +1,48 @@
+// Pakketzoeker service worker: app-shell offline + cache-first voor CDN-scripts
+// en OCR-modellen. De app zelf cachet modellen al in 'ocr-models-v1'; deze SW
+// vangt die fetches ook af zodat alles overleeft op een verse device.
+const CACHE = 'pakketzoeker-v1';
+const PRE = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
+const CDN_HOSTS = /(^|\.)(jsdelivr\.net|unpkg\.com|paddle-model-ecology\.bj\.bcebos\.com|huggingface\.co|cdn\.jsdelivr\.net)$/;
+
+self.addEventListener('install', (e) => {
+  e.waitUntil(
+    caches.open(CACHE).then((c) => c.addAll(PRE)).then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener('activate', (e) => {
+  e.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', (e) => {
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  const sameOrigin = url.origin === self.location.origin;
+  const cdn = CDN_HOSTS.test(url.hostname);
+  if (!sameOrigin && !cdn) return; // camera, dpdgroup, etc. nooit cacheën
+
+  e.respondWith(
+    caches.match(req, { ignoreSearch: sameOrigin }).then((hit) => {
+      if (hit) return hit;
+      return fetch(req)
+        .then((res) => {
+          // alleen geslaagde responses cacheën; opaque CDN-antwoorden mag ook
+          if (res && (res.ok || res.type === 'opaque')) {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => {
+          // netwerk faalt: voor navigaties de app-shell tonen
+          if (req.mode === 'navigate') return caches.match('./index.html');
+        });
+    })
+  );
+});

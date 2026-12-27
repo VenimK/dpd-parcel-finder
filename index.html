@@ -4,6 +4,11 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#003399">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <title>Pakketzoeker</title>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js" integrity="sha384-c9d8RFSL+u3exBOJ4Yp3HUJXS4znl9f+z66d1y54ig+ea249SpqR+w1wyvXz/lk+" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js" integrity="sha384-GJqSu7vueQ9qN0E9yLPb3Wtpd7OrgK8KmYzC8T1IysG1bcvxvIO4qtYR/D3A991F" crossorigin="anonymous"></script>
@@ -35,6 +40,9 @@ window.__zxingRead = readBarcodes;
   input, select { width:100%; padding:12px; border:1px solid #ccd; border-radius:10px; font-size:16px; margin-top:8px; background:#fff; }
   label { font-size:13px; color:var(--muted); margin-top:10px; display:block; }
   .pkg { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+.pkg .thumb { width:56px; height:56px; object-fit:cover; border-radius:8px; flex:none; }
+.ddl { color:#b26a00; font-weight:600; white-space:nowrap; }
+.ddl.urgent { color:var(--red, #c0392b); }
   .pkg .loc { background:var(--yellow); border-radius:8px; padding:4px 10px; font-weight:700; font-size:15px; white-space:nowrap; }
   .pkg .track { font-family:monospace; font-size:14px; word-break:break-all; }
   .pkg .meta { font-size:12px; color:var(--muted); margin-top:3px; }
@@ -155,8 +163,10 @@ window.__zxingRead = readBarcodes;
     <div class="card">
       <h2>💾 Backup</h2>
       <button class="btn btn-ghost" id="exportBtn">⬇ Exporteer data (JSON)</button>
+      <button class="btn btn-ghost" id="importBtn">⬆ Herstel uit backup (JSON)</button>
+      <input type="file" id="importFile" accept="application/json,.json" hidden>
       <button class="btn btn-danger" id="clearDoneBtn">🧹 Verwijder opgehaalde pakketten</button>
-      <p class="hint">Data wordt alleen lokaal opgeslagen op deze telefoon. Exporteer regelmatig als backup.</p>
+      <p class="hint">Data wordt alleen lokaal opgeslagen op deze telefoon. Exporteer regelmatig als backup — importeren voegt pakketten samen, dupes worden overgeslagen. Opgehaalde pakketten ouder dan 30 dagen worden automatisch opgeruimd.</p>
     </div>
   </section>
 </main>
@@ -575,7 +585,46 @@ function fillLocSelect() {
   sel.onchange = () => document.getElementById('newLocInput').classList.toggle('hidden', sel.value !== '__new');
 }
 
-  document.getElementById('saveBtn').onclick = () => {
+  // ---------- foto's per pakket (IndexedDB — localStorage is te klein voor foto's) ----------
+function openPhotoDb() {
+  return new Promise((res, rej) => {
+    const rq = indexedDB.open('parcel-photos', 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore('photos');
+    rq.onsuccess = () => res(rq.result);
+    rq.onerror = () => rej(rq.error);
+  });
+}
+async function savePhoto(ts, dataUrl) {
+  try {
+    if (!dataUrl) return;
+    // verklein naar duimnagel-grootte: 360px breed, jpeg 0.7
+    const img = await loadImgEl(dataUrl);
+    const w = 360, h = Math.round(img.naturalHeight * (360 / img.naturalWidth));
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    cv.getContext('2d').drawImage(img, 0, 0, w, h);
+    const small = cv.toDataURL('image/jpeg', 0.7);
+    const db = await openPhotoDb();
+    await new Promise((res, rej) => {
+      const tx = db.transaction('photos', 'readwrite');
+      tx.objectStore('photos').put(small, String(ts));
+      tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+    });
+    db.close();
+  } catch (e) { console.warn('foto opslaan mislukt:', e); }
+}
+async function getPhoto(ts) {
+  try {
+    const db = await openPhotoDb();
+    const v = await new Promise((res) => {
+      const rq = db.transaction('photos').objectStore('photos').get(String(ts));
+      rq.onsuccess = () => res(rq.result); rq.onerror = () => res(null);
+    });
+    db.close();
+    return v || null;
+  } catch (e) { return null; }
+}
+
+document.getElementById('saveBtn').onclick = () => {
   const code = extractTrackingNumber(cleanCode(document.getElementById('codeInput').value));
   if (!code) { toast('Trackingnummer is leeg'); return; }
   let loc = document.getElementById('locSelect').value;
@@ -596,6 +645,7 @@ function fillLocSelect() {
     loc, ts, done: false
   });
   store.packages = pkgs;
+  savePhoto(ts, scanFrameDataUrl); // duimnagel van het label frame bewaren
   toast('Opgeslagen bij ' + loc + ' ✓');
   resetAssign();
 };
@@ -1315,8 +1365,17 @@ function showFound(p, rawCode) {
       </div>
     </div>
     <a class="btn btn-primary" href="${dpdTrackUrl(p.code)}" target="_blank" rel="noopener">🔍 Traceer bij DPD</a>
+    <button class="btn btn-ghost" id="shareBtn">📤 Deel locatie</button>
     <button class="btn btn-yellow" id="handOverBtn">✓ Overhandigd — uit huis</button>
     <button class="btn btn-ghost" onclick="document.getElementById('foundCard').classList.add('hidden')">Sluiten</button>`;
+  document.getElementById('shareBtn').onclick = () => {
+    const text = `Je DPD-pakket ${p.code} ligt klaar op: ${p.loc}.${p.name ? ' (voor ' + p.name + ')' : ''}`;
+    if (navigator.share) {
+      navigator.share({ title: 'DPD pakket', text }).catch(() => {});
+    } else {
+      window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+    }
+  };
   document.getElementById('handOverBtn').onclick = () => {
     const pkgs = store.packages;
     const x = pkgs.find(q => String(q.ts) === String(p.ts));
@@ -1347,24 +1406,41 @@ function renderResults() {
   // group by location
   const groups = {};
   pkgs.forEach(p => { (groups[p.loc || '?'] = groups[p.loc || '?'] || []).push(p); });
+  const DAY = 86400000;
   box.innerHTML = Object.keys(groups).sort().map(loc => `
     <div class="card">
       <h2>📍 ${esc(loc)}</h2>
-      ${groups[loc].map(p => `
+      ${groups[loc].map(p => {
+        const ageD = (Date.now() - p.ts) / DAY;
+        let ddl = '';
+        if (!p.done && ageD >= 5) {
+          const left = Math.ceil(7 - ageD); // DPD bewaart ca. 7 dagen
+          ddl = left > 0
+            ? ` <span class="ddl${left <= 2 ? ' urgent' : ''}">⏰ nog ${left} dag${left === 1 ? '' : 'en'}</span>`
+            : ' <span class="ddl urgent">⏰ ophaaltermijn verstreken?</span>';
+        }
+        return `
         <div class="pkg ${p.done?'done':''}">
+          <img class="thumb hidden" data-ts="${p.ts}" alt="Labelfoto">
           <div>
             <div class="track">${esc(p.code)}</div>
-            <div class="meta">${p.name ? esc(p.name)+' · ' : ''}${p.addr ? esc(p.addr)+' · ' : ''}${new Date(p.ts).toLocaleDateString()} ${new Date(p.ts).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}${p.done?' · ✓ opgehaald':''}</div>
+            <div class="meta">${p.name ? esc(p.name)+' · ' : ''}${p.addr ? esc(p.addr)+' · ' : ''}${new Date(p.ts).toLocaleDateString()} ${new Date(p.ts).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})}${p.done?' · ✓ opgehaald':''}${ddl}</div>
           </div>
           <div class="pkg-actions">
             <a class="icon-btn" href="${dpdTrackUrl(p.code)}" target="_blank" rel="noopener" title="Traceer bij DPD" style="text-decoration:none">🔍</a>
             <button class="icon-btn ${p.done?'':'green'}" data-toggle="${p.ts}">${p.done?'↩':'✓'}</button>
             <button class="icon-btn" data-move="${p.ts}">→</button>
           </div>
-        </div>`).join('')}
+        </div>`;
+      }).join('')}
     </div>`).join('');
   box.querySelectorAll('[data-toggle]').forEach(b => b.onclick = () => toggleDone(b.dataset.toggle));
   box.querySelectorAll('[data-move]').forEach(b => b.onclick = () => movePkg(b.dataset.move));
+  // foto's asynchroon laden uit IndexedDB; rij zonder foto: img weglaten
+  box.querySelectorAll('img.thumb[data-ts]').forEach(async im => {
+    const url = await getPhoto(im.dataset.ts);
+    if (url) { im.src = url; im.classList.remove('hidden'); } else im.remove();
+  });
 }
 
 function toggleDone(ts) {
@@ -1426,6 +1502,45 @@ document.getElementById('exportBtn').onclick = () => {
   a.click();
 };
 
+// ---------- backup herstel (import) ----------
+document.getElementById('importBtn').onclick = () => document.getElementById('importFile').click();
+document.getElementById('importFile').onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = ''; // zelfde bestand mag opnieuw
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const pkgs = Array.isArray(data.packages) ? data.packages : [];
+    const locs = Array.isArray(data.locations) ? data.locations : [];
+    if (!pkgs.length && !locs.length) { toast('Backup bevat geen pakketten of locaties'); return; }
+    // pakketten samenvoegen, dedup op ts+code
+    const cur = store.packages;
+    const seen = new Set(cur.map(p => p.ts + '|' + p.code));
+    let added = 0;
+    for (const p of pkgs) {
+      if (p && p.code && !seen.has(p.ts + '|' + p.code)) { cur.push(p); seen.add(p.ts + '|' + p.code); added++; }
+    }
+    store.packages = cur;
+    // locaties samenvoegen
+    const haveLocs = new Set(store.locations);
+    const newLocs = [...store.locations];
+    for (const l of locs) if (l && !haveLocs.has(l)) { newLocs.push(l); haveLocs.add(l); }
+    if (newLocs.length !== store.locations.length) store.locations = newLocs;
+    renderLocations(); updateBadge();
+    toast(`✓ Backup hersteld — ${added} pakket(ten) toegevoegd`);
+  } catch (err) {
+    toast('Backup kon niet gelezen worden: ' + (err.message || err));
+  }
+};
+
+// ---------- auto-opschonen: opgehaalde pakketten ouder dan 30 dagen ----------
+(function autoCleanup() {
+  const cutoff = Date.now() - 30 * 86400000;
+  const pkgs = store.packages;
+  const keep = pkgs.filter(p => !p.done || p.ts >= cutoff);
+  if (keep.length !== pkgs.length) store.packages = keep;
+})();
+
 function updateBadge() {
   document.getElementById('countBadge').textContent = store.packages.filter(p=>!p.done).length;
 }
@@ -1440,6 +1555,14 @@ function dpdTrackUrl(code) {
 }
 
 updateBadge();
+</script>
+<script>
+// PWA: registreer service worker (faalt stil op bij file:// — dan alleen geen offline-cache)
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  });
+}
 </script>
 </body>
 </html>
