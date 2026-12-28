@@ -1,7 +1,8 @@
 // Pakketzoeker service worker: app-shell offline + cache-first voor CDN-scripts
 // en OCR-modellen. De app zelf cachet modellen al in 'ocr-models-v1'; deze SW
 // vangt die fetches ook af zodat alles overleeft op een verse device.
-const CACHE = 'pakketzoeker-v2';
+const CACHE = 'pakketzoeker-v3';
+const KEEP_CACHES = [CACHE, 'ocr-models-v1']; // OCR-modellencache apart: SW-activate mag hem niet wissen
 const PRE = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 const CDN_HOSTS = /(^|\.)(jsdelivr\.net|unpkg\.com|paddle-model-ecology\.bj\.bcebos\.com|huggingface\.co|cdn\.jsdelivr\.net)$/;
 
@@ -14,7 +15,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => !KEEP_CACHES.includes(k)).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
