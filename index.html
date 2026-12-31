@@ -77,7 +77,7 @@ window.__zxingRead = readBarcodes;
   <span style="font-size:22px">📦</span>
   <h1>Pakketzoeker</h1>
   <span class="badge" id="countBadge">0</span>
-  <span id="ver" style="margin-left:auto;font-size:11px;opacity:.7">v14</span>
+  <span id="ver" style="margin-left:auto;font-size:11px;opacity:.7">v15</span>
 </header>
 
 <main>
@@ -382,15 +382,15 @@ let nativeTrack = null;
 
 document.getElementById('torchBtn').onclick = async () => {
   try {
-    torchOn = !torchOn;
+    torchMainOn = !torchMainOn;
     if (nativeTrack) {
-      await nativeTrack.applyConstraints({ advanced: [{ torch: torchOn }] });
+      await nativeTrack.applyConstraints({ advanced: [{ torch: torchMainOn }] });
     } else if (scanner) {
-      await scanner.applyVideoConstraints({ advanced: [{ torch: torchOn }] });
+      await scanner.applyVideoConstraints({ advanced: [{ torch: torchMainOn }] });
     }
-    document.getElementById('torchBtn').textContent = torchOn ? '🔦 Fakkel AAN' : '🔦 Fakkel UIT';
+    document.getElementById('torchBtn').textContent = torchMainOn ? '🔦 Fakkel AAN' : '🔦 Fakkel UIT';
   } catch (e) {
-    torchOn = !torchOn;
+    torchMainOn = !torchMainOn;
     toast('Fakkel niet ondersteund op deze telefoon');
   }
 };
@@ -434,7 +434,7 @@ async function startJsScanner() {
 }
 
 // Fakkel + zoom via publieke API: getRunningTrackCameraCapabilities + applyVideoConstraints
-let torchOn = false;
+let torchMainOn = false, torchFindOn = false; // eigen state per scanner, anders loopt de knop-sync weg
 function setupTorchAndZoom() {
   const ctrl = document.getElementById('scanCtrl');
   ctrl.classList.remove('hidden');
@@ -467,9 +467,12 @@ function stopScanner() {
     stopNativeScanner();
     return;
   }
-  // js mode
-  if (scanner && scanning) {
-    scanner.stop().then(() => scanner.clear()).catch(()=>{});
+  // js mode — lokaal vastleggen en direct op null: anders draait clear() te
+  // laat en vecht een nieuwe instantie op dezelfde div met de oude
+  if (scanner) {
+    const s = scanner;
+    scanner = null;
+    s.stop().then(() => s.clear()).catch(()=>{});
   }
   scanning = false;
   scanBtn.textContent = '▶ Start camera scanner';
@@ -635,6 +638,22 @@ async function getPhoto(ts) {
     db.close();
     return v || null;
   } catch (e) { return null; }
+}
+
+// labelfoto's opruimen bij het verwijderen van een pakket — anders hopen
+// ze voor eeuwig in IndexedDB op (autoCleanup en "lijst opgeschoond")
+async function deletePhotos(timestamps) {
+  if (!timestamps.length) return;
+  try {
+    const db = await openPhotoDb();
+    await new Promise((res) => {
+      const tx = db.transaction('photos', 'readwrite');
+      const os = tx.objectStore('photos');
+      timestamps.forEach(ts => os.delete(String(ts)));
+      tx.oncomplete = res; tx.onerror = res; tx.onabort = res;
+    });
+    db.close();
+  } catch (e) {}
 }
 
 document.getElementById('saveBtn').onclick = () => {
@@ -1304,14 +1323,14 @@ function stopFindNative() {
 
 document.getElementById('findTorchBtn').onclick = async () => {
   try {
-    torchOn = !torchOn;
+    torchFindOn = !torchFindOn;
     if (findNativeTrack) {
-      await findNativeTrack.applyConstraints({ advanced: [{ torch: torchOn }] });
+      await findNativeTrack.applyConstraints({ advanced: [{ torch: torchFindOn }] });
     } else if (findScanner) {
-      await findScanner.applyVideoConstraints({ advanced: [{ torch: torchOn }] });
+      await findScanner.applyVideoConstraints({ advanced: [{ torch: torchFindOn }] });
     }
-    document.getElementById('findTorchBtn').textContent = torchOn ? '🔦 AAN' : '🔦 UIT';
-  } catch (e) { torchOn = !torchOn; }
+    document.getElementById('findTorchBtn').textContent = torchFindOn ? '🔦 AAN' : '🔦 UIT';
+  } catch (e) { torchFindOn = !torchFindOn; }
 };
 
 document.getElementById('findCloseBtn').onclick = stopFindScanner;
@@ -1369,22 +1388,24 @@ function onFindScan(raw) {
     }
     if (match) break;
   }
-  // last resort: laatste 4 cijfers — over ALLE kandidaten, niet alleen de eerste
+  // last resort: laatste 4 cijfers — over ALLE kandidaten, niet alleen de eerste.
+  // zwakke match: bij veel pakketten kunnen 4 cijfers collisions geven
+  let weak = false;
   if (!match) {
     for (const cand of candidates) {
       const t4 = cand.slice(-4);
       match = pkgs.find(p => p.code.replace(/\D/g, '').endsWith(t4));
-      if (match) break;
+      if (match) { weak = true; break; }
     }
   }
   if (navigator.vibrate) navigator.vibrate(80);
   beep();
   stopFindScanner();
   // bij niet-found: toon wat de QR eigenlijk bevat, handig voor debuggen
-  showFound(match, match ? match.code : (candidates.slice(0, 4).join(' · ') || code));
+  showFound(match, match ? match.code : (candidates.slice(0, 4).join(' · ') || code), weak);
 }
 
-function showFound(p, rawCode) {
+function showFound(p, rawCode, weak) {
   const card = document.getElementById('foundCard');
   card.classList.remove('hidden');
   if (!p) {
@@ -1395,6 +1416,7 @@ function showFound(p, rawCode) {
     return;
   }
   card.innerHTML = `<h2>✅ Gevonden: ${esc(p.code)}</h2>
+    ${weak ? '<div class="dup-warn" style="margin-top:8px">⚠ Matcht alleen op de laatste 4 cijfers — controleer naam en locatie goed</div>' : ''}
     <div class="pkg" style="margin-top:8px">
       <div>
         <div class="loc" style="font-size:20px">📍 ${esc(p.loc)}</div>
@@ -1407,6 +1429,7 @@ function showFound(p, rawCode) {
     <button class="btn btn-ghost" onclick="document.getElementById('foundCard').classList.add('hidden')">Sluiten</button>`;
   document.getElementById('shareBtn').onclick = () => shareParcel(p);
   document.getElementById('handOverBtn').onclick = () => {
+    if (weak && !confirm('Matcht alleen op laatste 4 cijfers — ' + (p.name || 'naam onbekend') + ', ' + p.loc + '. Zeker overhandigen?')) return;
     const pkgs = store.packages;
     const x = pkgs.find(q => String(q.ts) === String(p.ts));
     if (x) { x.done = true; store.packages = pkgs; }
@@ -1522,7 +1545,9 @@ function removeLoc(l) {
 
 document.getElementById('clearDoneBtn').onclick = () => {
   if (!confirm('Alle opgehaalde pakketten uit de lijst verwijderen?')) return;
+  const gone = store.packages.filter(p => p.done).map(p => p.ts);
   store.packages = store.packages.filter(p => !p.done);
+  deletePhotos(gone);
   updateBadge(); toast('Lijst opgeschoond');
 };
 
@@ -1571,7 +1596,11 @@ document.getElementById('importFile').onchange = async (e) => {
   const cutoff = Date.now() - 30 * 86400000;
   const pkgs = store.packages;
   const keep = pkgs.filter(p => !p.done || p.ts >= cutoff);
-  if (keep.length !== pkgs.length) store.packages = keep;
+  if (keep.length !== pkgs.length) {
+    const kept = new Set(keep);
+    deletePhotos(pkgs.filter(p => !kept.has(p)).map(p => p.ts));
+    store.packages = keep;
+  }
 })();
 
 function updateBadge() {
@@ -1580,8 +1609,7 @@ function updateBadge() {
 
 function esc(s) { const d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
 
-// DPD "My Parcels" tracking-deeplink — zelfde URL bouwt DPD's eigen zoek-widget:
-// https://www.dpd.com/nl/en/receiving/track/ concatenated het parcelNumber achter dit base-URL
+// DPD "My Parcels" tracking-deeplink: base-URL + parcelNumber (alleen cijfers) als query-parameter
 function dpdTrackUrl(code) {
   const n = String(code).replace(/\D/g, '');
   return 'https://www.dpdgroup.com/nl/mydpd/my-parcels/search?lang=nl_NL&parcelNumber=' + encodeURIComponent(n);
